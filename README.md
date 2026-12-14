@@ -26,7 +26,31 @@ npm test           # اختبار عميلين كامل
 السيرفر جاهز للنشر، بس النشر العام محتاج حساب استضافة باسم صاحب
 الدوري — دي الخطوة الوحيدة اللي ما تتعملش من جوه التطبيق. اختار واحدة:
 
-### الخيار المجاني الكامل: Render Free + Neon Free (من غير أي فلوس)
+### الخيار المجاني الكامل: Vercel Hobby + Neon Free (من غير كارت)
+
+Render بيطلب كارت تحقق حتى في المجاني وHugging Face Docker بقى مدفوع،
+فالنسخة دي مكيّفة لـ **Vercel Functions** (`api/index.js` + `vercel.json`):
+نفس الـAPI بالظبط، و`/events` بيرجع JSON polling (`mode:"polling"`,
+`pollAfterMs:15000`, الترتيب وواحد ضد واحد) بدل SSE الطويل اللي
+الـserverless ما بيستحملوش. التطبيق يعمل polling على `/events?token=…`
+أو `/leagues/cafcc` كل ~15 ثانية فالنقط تسمع عند الكل.
+
+1. ارفع مجلد `server/` للمستودع (الملفات تحت).
+2. في Vercel: **Add New → Project** واختار المستودع، خطة **Hobby** المجانية،
+   من غير أي إعدادات بناء (Framework: Other).
+3. في **Settings → Environment Variables** حط `DATABASE_URL` (رابط Neon)
+   وقيم SMTP، وبعدين Deploy.
+4. افتح `https://<project>.vercel.app/health` واتأكد `{"ok":true}`،
+   وحط الرابط في التطبيق.
+
+الملفات اللي تترفع للمستودع: `server.js`, `api/index.js`, `vercel.json`,
+`package.json`, `package-lock.json`, `README.md`, `.env.example`
+(وملفات Docker/Render/Fly اختيارية للبدائل).
+متغيرات البيئة: `DATABASE_URL` (إلزامي في الإنتاج)، `SMTP_HOST`,
+`SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`, واختياري
+`RESET_CODE_TTL_MIN`. ممنوع `RESET_CODE_FILE`/`MAIL_DEBUG` في الإنتاج.
+
+### بديل: Render Free + Neon Free
 
 1. اعمل حساب مجاني على https://neon.tech (من غير وسيلة دفع)، واعمل
    Project جديد اسمه `mr-fantasy`، وانسخ **Connection string** اللي بيبدأ
@@ -89,4 +113,4 @@ docker compose up -d --build
 | `POST /me/points` | نقط المستخدم تسمع عند الكل |
 | `GET /leagues/:compId` | الترتيب العام + واحد ضد واحد (كونفدرالية) |
 | `POST /leagues/cafcc/h2h/scores` | حفظ نقط جولة واحد ضد واحد |
-| `GET /events?token=…` | بث حي (SSE) عند تغير النقط/التشكيلات |
+| `GET /events?token=…` | SSE محليًا، وJSON polling على serverless (`mode:polling`) |

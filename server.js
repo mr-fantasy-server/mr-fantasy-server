@@ -11,6 +11,7 @@ const http=require('http'),crypto=require('crypto'),fs=require('fs'),path=requir
 const PORT=+(process.env.PORT||8787);
 const DATABASE_URL=process.env.DATABASE_URL||'';
 const USE_PG=/^postgres(ql)?:\/\//.test(DATABASE_URL);
+const SERVERLESS=!!(process.env.VERCEL||process.env.SERVERLESS);
 const DB_PATH=process.env.DB_PATH||path.join(__dirname,'data','mr-fantasy.db');
 
 const SCHEMA_SQLITE=`
@@ -91,7 +92,7 @@ async function initDb(){
   if(USE_PG){
     const {Pool}=require('pg');
     const local=/localhost|127\.0\.0\.1/.test(DATABASE_URL);
-    pool=new Pool({connectionString:DATABASE_URL,max:5,
+    pool=new Pool({connectionString:DATABASE_URL,max:SERVERLESS?1:5,idleTimeoutMillis:10000,connectionTimeoutMillis:10000,
       ssl:local||process.env.DATABASE_SSL==='disable'?false:{rejectUnauthorized:true}});
     await pool.query(SCHEMA_PG);
   }else{
@@ -161,7 +162,7 @@ function broadcast(type,data){
   const msg=`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
   for(const res of listeners){try{res.write(msg);}catch(e){listeners.delete(res);}}
 }
-setInterval(()=>broadcast('ping',{at:now()}),25000).unref?.();
+if(!SERVERLESS)setInterval(()=>broadcast('ping',{at:now()}),25000).unref?.();
 
 /* ---------- email (forgot password) ---------- */
 async function sendResetEmail(email,code){
@@ -303,6 +304,12 @@ const server=http.createServer(async(req,res)=>{
       const row=await dbGet(`SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id
         WHERE s.token_hash=? AND s.expires_at>?`,[sha(token),now()]);
       if(!row)return send(res,401,{error:'unauthorized'});
+      if(SERVERLESS||url.searchParams.get('poll')==='1'){
+        const compId=(url.searchParams.get('compId')||'cafcc').slice(0,40);
+        return send(res,200,{ok:true,mode:'polling',serverTime:now(),pollAfterMs:15000,
+          people:await leaguePeople(compId),
+          h2h:compId==='cafcc'?await h2hData():null});
+      }
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',
         Connection:'keep-alive','Access-Control-Allow-Origin':'*'});
       res.write('event: ready\ndata: {"ok":true}\n\n');
@@ -473,4 +480,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,handler:(req,res)=>server.emit('request',req,res)};
