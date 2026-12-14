@@ -2,11 +2,13 @@ services:
   - type: web
     name: mr-fantasy-server
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
     envVars:
-      - key: DB_PATH
-        value: /data/mr-fantasy.db
+      # Neon Postgres free tier connection string (accounts/points persist
+      # across Render free-tier restarts/redeploys — no paid disk needed).
+      - key: DATABASE_URL
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
@@ -17,7 +19,3 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
-    disk:
-      name: mr-fantasy-data
-      mountPath: /data
-      sizeGB: 1
