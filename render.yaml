@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: mr-fantasy-server
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DB_PATH
+        value: /data/mr-fantasy.db
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+    disk:
+      name: mr-fantasy-data
+      mountPath: /data
+      sizeGB: 1
