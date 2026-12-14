@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS reset_codes(
   email TEXT PRIMARY KEY, code_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS seed_people(
-  name TEXT PRIMARY KEY, pts REAL NOT NULL);
+  name TEXT PRIMARY KEY, pts REAL NOT NULL,
+  claim_code_hash TEXT, claimed_by INTEGER UNIQUE REFERENCES users(id),
+  claimed_at INTEGER);
 CREATE TABLE IF NOT EXISTS h2h_scores(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
   updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));`;
@@ -61,15 +63,46 @@ CREATE TABLE IF NOT EXISTS reset_codes(
   email TEXT PRIMARY KEY, code_hash TEXT NOT NULL,
   expires_at DOUBLE PRECISION NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS seed_people(
-  name TEXT PRIMARY KEY, pts REAL NOT NULL);
+  name TEXT PRIMARY KEY, pts REAL NOT NULL,
+  claim_code_hash TEXT, claimed_by INTEGER UNIQUE REFERENCES users(id),
+  claimed_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS h2h_scores(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
   updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));`;
 
-const SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
+const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
 ['أصيل',150],['رينهو',141],['أيوب المغربي',126],['عبد الحميد',112],['مالك',103],
 ['عبد المهيمن',66],['وهيب',63],['أيوب al',47]];
+/* One private, single-use claim code per seeded participant. Only SHA-256
+   hashes live in code/the database; the owner distributes codes privately. */
+const DEFAULT_CLAIM_CODE_HASHES={
+'عبدو مقام':'bc56d2d595964a5f37d3cf8ff45beaddc48aaa76ab63fdaaf31ad6a2893893cf',
+'محمد ار ام':'75540a5909e4534f6eefbbe25458912512dae8a654e4fe59ccebbef4ce17fded',
+'بيجا':'02b044cbde9ed0f8e6be77bbb3f828bc5f82bfe46740710076dac46f07450022',
+'محمد الكريوي':'99849a1c4e5119f2c364bbcdfde8a19466b22a570af75eaad368608353131810',
+'عبد السلام':'f46439e4dc87c06854f544619350b616ed7dde0f18fa182fb8cafc7d2ce10e8f',
+'مختار':'9c1606788a308a040e0a6396c4b028b175e15c890f6617bfa7efc26ca8ca5f65',
+'بشير':'ed69e8b72759641c4d3a9804d4b75d719823b0710408929864d32138bf7ed6be',
+'طلال':'e43d6c16a8f2ae6226a39120171c3357fe37d44e6012aced94b6e8594852ab2a',
+'سند الرابطي':'97c3bb4cdc3cf4d530c897b66c420318ce37910114fcf1b09b09b563c06faebe',
+'آدم':'5368cda587610b7380f41b362e10b4f33f7700f63d68120c50154fac16480f1d',
+'أصيل':'1b3147427c4c7a2fcf675d7d83aff5c969712951a18d873e4cd4bb2c617f24c9',
+'رينهو':'0db7ce5f7e3345e60a0176e1caf28c17dbe4030c9ef8357b29fb6276f27ddbff',
+'أيوب المغربي':'916b69f26e722f66d046fbb704c9b508da37977e8841cb0fbe9e8344438e3940',
+'عبد الحميد':'c125fc29c6b0d0bd781ce76bc3e37fec9b6683795e2c73742f2e2f8f58f9c149',
+'مالك':'3109ae46cd1fe85b4294a58e8c1e0c156fc810de1e031baaaaa2839bb82f5e54',
+'عبد المهيمن':'c454b734d0cbc24b17a092d380fd6730b49749e814290728bf4c29ad7d75223d',
+'وهيب':'c7ce6d8205d9ef5de523ee1f699eba6fa741486feb3e5d3012f68eb9f8334551',
+'أيوب al':'7da1d380e784568ef5553f4bfe83afa60174e8718c0b4ad51d37e9dd802538b9'};
+function envJson(name,fallback){
+  try{return process.env[name]?JSON.parse(process.env[name]):fallback;}
+  catch(e){console.error('invalid '+name);return fallback;}
+}
+/* Test-only overrides let integration tests claim a synthetic row without
+   touching the real 18 participants. Never set these in production. */
+const SEED_PEOPLE=envJson('SEED_PEOPLE_JSON',DEFAULT_SEED_PEOPLE);
+const CLAIM_CODE_HASHES=envJson('CLAIM_CODE_HASHES_JSON',DEFAULT_CLAIM_CODE_HASHES);
 
 let pool=null,sqlite=null;
 function pgSql(sql){let i=0;return sql.replace(/\?/g,()=>'$'+(++i));}
@@ -79,7 +112,7 @@ async function q(sql,args=[]){
     return {rows:r.rows,rowCount:r.rowCount};
   }
   const stmt=sqlite.prepare(sql);
-  if(/^\s*(SELECT|WITH)/i.test(sql))return {rows:stmt.all(...args),rowCount:0};
+  if(/^\s*(SELECT|WITH|PRAGMA)/i.test(sql))return {rows:stmt.all(...args),rowCount:0};
   if(/RETURNING/i.test(sql)){const rows=stmt.all(...args);return {rows,rowCount:rows.length};}
   const info=stmt.run(...args);
   return {rows:[],rowCount:Number(info.changes||0)};
@@ -101,8 +134,28 @@ async function initDb(){
     sqlite=new DatabaseSync(DB_PATH);
     sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;'+SCHEMA_SQLITE);
   }
-  for(const [n,pts] of SEED_PEOPLE)
-    await dbRun('INSERT INTO seed_people(name,pts) VALUES(?,?) ON CONFLICT(name) DO NOTHING',[n,pts]);
+  if(USE_PG){
+    await pool.query(`ALTER TABLE seed_people ADD COLUMN IF NOT EXISTS claim_code_hash TEXT;
+      ALTER TABLE seed_people ADD COLUMN IF NOT EXISTS claimed_by INTEGER REFERENCES users(id);
+      ALTER TABLE seed_people ADD COLUMN IF NOT EXISTS claimed_at DOUBLE PRECISION;
+      CREATE UNIQUE INDEX IF NOT EXISTS seed_people_claimed_by_unique
+        ON seed_people(claimed_by) WHERE claimed_by IS NOT NULL;`);
+  }else{
+    const cols=(await dbAll('PRAGMA table_info(seed_people)')).map(r=>r.name);
+    if(!cols.includes('claim_code_hash'))sqlite.exec('ALTER TABLE seed_people ADD COLUMN claim_code_hash TEXT');
+    if(!cols.includes('claimed_by'))sqlite.exec('ALTER TABLE seed_people ADD COLUMN claimed_by INTEGER REFERENCES users(id)');
+    if(!cols.includes('claimed_at'))sqlite.exec('ALTER TABLE seed_people ADD COLUMN claimed_at INTEGER');
+    sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS seed_people_claimed_by_unique
+      ON seed_people(claimed_by) WHERE claimed_by IS NOT NULL`);
+  }
+  for(const [n,pts] of SEED_PEOPLE){
+    await dbRun('INSERT INTO seed_people(name,pts,claim_code_hash) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING',
+      [n,pts,CLAIM_CODE_HASHES[n]||null]);
+    /* Refresh an unclaimed code hash (code rotation); never disturb a claim. */
+    if(CLAIM_CODE_HASHES[n])
+      await dbRun(`UPDATE seed_people SET claim_code_hash=?
+        WHERE name=? AND claimed_by IS NULL`,[CLAIM_CODE_HASHES[n],n]);
+  }
 }
 const dbReady=initDb();
 dbReady.catch(e=>console.error('database init failed',e));
@@ -135,7 +188,43 @@ function validAvatar(a){
   return a;
 }
 const cleanName=n=>String(n||'').trim().replace(/\s+/g,' ').slice(0,40);
-function publicUser(u){return {id:u.id,email:u.email,name:u.name,avatar:u.avatar||''};}
+function publicUser(u,claim){
+  const out={id:u.id,email:u.email,name:u.name,avatar:u.avatar||''};
+  if(claim){out.claimedParticipant=claim.name;out.basePts=claim.pts;}
+  return out;
+}
+const normalizeClaimCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^MRF/,'');
+const claimCodeHash=c=>sha('mr-fantasy-claim:'+normalizeClaimCode(c));
+async function claimForUser(userId){
+  return dbGet('SELECT name,pts,claimed_at FROM seed_people WHERE claimed_by=?',[userId]);
+}
+async function publicUserWithClaim(u){return publicUser(u,await claimForUser(u.id));}
+/* Atomically claim exactly one seeded row. The conditional UPDATE is the
+   one-time guarantee: a used code, or an account that already claimed a
+   row, updates zero rows. Canonical participant name is kept for H2H. */
+async function claimParticipant(user,code){
+  const existing=await claimForUser(user.id);
+  if(existing)return {ok:false,status:409,error:'حسابك مربوط أصلًا بصف '+existing.name};
+  const normalized=normalizeClaimCode(code);
+  if(normalized.length!==16)return {ok:false,status:400,error:'كود الاستلام غلط، اتأكد منه وحاول تاني'};
+  const row=await dbGet('SELECT * FROM seed_people WHERE claim_code_hash=?',[claimCodeHash(code)]);
+  if(!row)return {ok:false,status:400,error:'كود الاستلام غلط، اتأكد منه وحاول تاني'};
+  if(row.claimed_by)return {ok:false,status:409,error:'الكود ده اتستخدم قبل كده وصف '+row.name+' بقى مربوط بحساب صاحبه'};
+  const upd=await dbRun(`UPDATE seed_people SET claimed_by=?,claimed_at=?
+    WHERE name=? AND claimed_by IS NULL`,[user.id,now(),row.name]);
+  if(!upd.rowCount)return {ok:false,status:409,error:'الكود ده اتستخدم قبل كده'};
+  await dbRun('UPDATE users SET name=? WHERE id=?',[row.name,user.id]);
+  /* Preserve the supplied cumulative total as the account's starting
+     Confederation total. Entering the old squad must never reset it. */
+  const cur=await dbGet(`SELECT total FROM points WHERE user_id=? AND comp_id='cafcc'`,[user.id]);
+  if(!cur||+cur.total<+row.pts)
+    await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+      VALUES(?,'cafcc',?,2,NULL,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+      total=excluded.total,gw=excluded.gw,updated_at=excluded.updated_at`,
+      [user.id,row.pts,now()]);
+  const fresh=await dbGet('SELECT * FROM users WHERE id=?',[user.id]);
+  return {ok:true,user:fresh,claim:{name:row.name,pts:row.pts}};
+}
 async function makeSession(userId){
   const token=crypto.randomBytes(32).toString('hex');
   await dbRun('INSERT INTO sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)',
@@ -197,21 +286,24 @@ async function leaguePeople(compId){
   const users=await dbAll(`SELECT u.id,u.name,u.avatar,u.email,
       COALESCE(p.total,0) AS total,p.gw,p.gw_points,p.updated_at
     FROM users u LEFT JOIN points p ON p.user_id=u.id AND p.comp_id=?`,[compId]);
-  const byName=new Map(users.map(u=>[normName(u.name),u]));
+  const byId=new Map(users.map(u=>[u.id,u]));
   const people=[];const used=new Set();
   if(compId==='cafcc'){
-    for(const s of await dbAll('SELECT * FROM seed_people')){
-      const u=byName.get(normName(s.name));
+    for(const seed of await dbAll('SELECT * FROM seed_people')){
+      const u=seed.claimed_by?byId.get(seed.claimed_by):null;
       if(u)used.add(u.id);
-      people.push({name:u?u.name:s.name,avatar:u?u.avatar||'':'',
-        pts:u&&u.updated_at?u.total:s.pts,basePts:s.pts,
-        gw:u?u.gw:null,gwPoints:u?u.gw_points:null,registered:!!u});
+      /* Only an explicit claim links an account to a seeded row. Matching
+         a display name alone never grants another participant's points.
+         The supplied base total is a floor until cumulative points pass it. */
+      const pts=u&&u.updated_at?Math.max(+seed.pts,+u.total||0):seed.pts;
+      people.push({name:seed.name,avatar:u?u.avatar||'':'',pts,basePts:seed.pts,
+        gw:u?u.gw:null,gwPoints:u?u.gw_points:null,registered:!!u,claimed:!!u});
     }
   }
   for(const u of users){
     if(used.has(u.id))continue;
     people.push({name:u.name||u.email.split('@')[0],avatar:u.avatar||'',
-      pts:u.total||0,gw:u.gw,gwPoints:u.gw_points,registered:true});
+      pts:u.total||0,gw:u.gw,gwPoints:u.gw_points,registered:true,claimed:false});
   }
   return people.sort((a,b)=>b.pts-a.pts);
 }
@@ -334,9 +426,23 @@ const server=http.createServer(async(req,res)=>{
         return send(res,409,{error:'الإيميل ده مسجل قبل كده، سجل دخول بدل إنشاء حساب'});
       const ins=await dbRun('INSERT INTO users(email,name,avatar,pw_hash,created_at) VALUES(?,?,?,?,?) RETURNING id',
         [email,name,avatar,hashPassword(b.password),now()]);
-      const user=await dbGet('SELECT * FROM users WHERE id=?',[ins.rows[0].id]);
+      let user=await dbGet('SELECT * FROM users WHERE id=?',[ins.rows[0].id]);
+      let claim=null;
+      if(b.claimCode){
+        if(rateLimited('claim:'+req.socket.remoteAddress+':'+email)){
+          await dbRun('DELETE FROM users WHERE id=?',[user.id]);
+          return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+        }
+        const claimed=await claimParticipant(user,b.claimCode);
+        if(!claimed.ok){
+          /* A bad/used code must not leave a half-created account behind. */
+          await dbRun('DELETE FROM users WHERE id=?',[user.id]);
+          return send(res,claimed.status,{error:claimed.error});
+        }
+        user=claimed.user;claim=claimed.claim;
+      }
       broadcast('people',{compId:'cafcc'});
-      return send(res,200,{token:await makeSession(user.id),user:publicUser(user)});
+      return send(res,200,{token:await makeSession(user.id),user:publicUser(user,claim),claim});
     }
     if(p==='/auth/login'&&req.method==='POST'){
       const b=await readBody(req);
@@ -346,7 +452,7 @@ const server=http.createServer(async(req,res)=>{
       const user=await dbGet('SELECT * FROM users WHERE email=?',[email]);
       if(!user||!verifyPassword(b.password||'',user.pw_hash))
         return send(res,401,{error:'الإيميل أو الباسورد غلط'});
-      return send(res,200,{token:await makeSession(user.id),user:publicUser(user)});
+      return send(res,200,{token:await makeSession(user.id),user:await publicUserWithClaim(user)});
     }
     if(p==='/auth/forgot'&&req.method==='POST'){
       const b=await readBody(req);
@@ -386,7 +492,7 @@ const server=http.createServer(async(req,res)=>{
       await dbRun('DELETE FROM reset_codes WHERE email=?',[email]);
       const user=await dbGet('SELECT * FROM users WHERE email=?',[email]);
       await dbRun('DELETE FROM sessions WHERE user_id=?',[user.id]);
-      return send(res,200,{token:await makeSession(user.id),user:publicUser(user)});
+      return send(res,200,{token:await makeSession(user.id),user:await publicUserWithClaim(user)});
     }
 
     const user=await authUser(req);
@@ -397,8 +503,17 @@ const server=http.createServer(async(req,res)=>{
       if(m)await dbRun('DELETE FROM sessions WHERE token_hash=?',[sha(m[1])]);
       return send(res,200,{ok:true});
     }
+    if(p==='/me/claim'&&req.method==='POST'){
+      const b=await readBody(req);
+      if(rateLimited('claim:'+req.socket.remoteAddress+':'+user.email))
+        return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+      const claimed=await claimParticipant(user,b.claimCode||b.code);
+      if(!claimed.ok)return send(res,claimed.status,{error:claimed.error});
+      broadcast('people',{compId:'cafcc'});
+      return send(res,200,{ok:true,user:publicUser(claimed.user,claimed.claim),claim:claimed.claim});
+    }
     if(p==='/me/profile'&&req.method==='GET')
-      return send(res,200,{user:publicUser(user)});
+      return send(res,200,{user:await publicUserWithClaim(user)});
     if(p==='/me/profile'&&req.method==='PUT'){
       const b=await readBody(req);
       const name=b.name!=null?cleanName(b.name):user.name;
@@ -409,7 +524,7 @@ const server=http.createServer(async(req,res)=>{
       await dbRun('UPDATE users SET name=?,avatar=? WHERE id=?',[name,avatar,user.id]);
       const fresh=await dbGet('SELECT * FROM users WHERE id=?',[user.id]);
       broadcast('people',{compId:'cafcc'});
-      return send(res,200,{user:publicUser(fresh)});
+      return send(res,200,{user:await publicUserWithClaim(fresh)});
     }
     if(p==='/me/state'&&req.method==='GET'){
       const states={};
@@ -440,13 +555,25 @@ const server=http.createServer(async(req,res)=>{
       const total=+b.total,gw=b.gw==null?null:+b.gw,
         gwPoints=b.gwPoints==null?(b.gw_points==null?null:+b.gw_points):+b.gwPoints;
       if(!Number.isFinite(total))return send(res,400,{error:'النقط لازم رقم'});
+      let effectiveTotal=total;
+      if(compId==='cafcc'){
+        const claim=await claimForUser(user.id);
+        if(claim){
+          /* App reports current-GW squad points in some flows; never let
+             entering the previous squad erase the supplied cumulative
+             total. Future GW points are added by the client to basePts. */
+          if(gw!=null&&gw>2&&gwPoints!=null&&total<claim.pts)
+            effectiveTotal=+claim.pts+gwPoints;
+          else if(total<claim.pts)effectiveTotal=+claim.pts;
+        }
+      }
       await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
         VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
         total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,updated_at=excluded.updated_at`,
-        [user.id,compId,total,gw,gwPoints,now()]);
-      broadcast('points',{compId,name:user.name,total,gw,gwPoints});
+        [user.id,compId,effectiveTotal,gw,gwPoints,now()]);
+      broadcast('points',{compId,name:user.name,total:effectiveTotal,gw,gwPoints});
       broadcast('people',{compId});
-      return send(res,200,{ok:true});
+      return send(res,200,{ok:true,total:effectiveTotal});
     }
     const lm=/^\/leagues\/(.+)$/.exec(p);
     if(lm&&req.method==='GET'){

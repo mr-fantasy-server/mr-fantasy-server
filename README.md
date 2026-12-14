@@ -104,7 +104,8 @@ docker compose up -d --build
 
 | Endpoint | الوصف |
 |---|---|
-| `POST /auth/register` | `{name,email,password,avatar?}` → `{token,user}` |
+| `POST /auth/register` | `{name,email,password,avatar?,claimCode?}` → `{token,user,claim}` |
+| `POST /me/claim` | `{claimCode}` → ربط حساب موجود بصف مشارك من الـ18 مرة واحدة |
 | `POST /auth/login` | `{email,password}` → `{token,user}` |
 | `POST /auth/forgot` | `{email}` → كود 6 أرقام على الإيميل |
 | `POST /auth/reset` | `{email,code,password}` → `{token,user}` |
@@ -114,3 +115,13 @@ docker compose up -d --build
 | `GET /leagues/:compId` | الترتيب العام + واحد ضد واحد (كونفدرالية) |
 | `POST /leagues/cafcc/h2h/scores` | حفظ نقط جولة واحد ضد واحد |
 | `GET /events?token=…` | SSE محليًا، وJSON polling على serverless (`mode:polling`) |
+
+
+## أكواد استلام المشاركين الـ18
+
+كل مشارك له كود خاص بيشتغل مرة واحدة، وصاحب الدوري يوزعه على الخاص.
+الكود يتحط في خانة «كود استلام صفك» وقت إنشاء الحساب، أو بعد الدخول من
+الإعدادات. الحساب بيتربط بصف المشارك ونقطه الحالية وترتيبه وواحد ضد
+واحد، وصورته تظهر، وبعدين يحط تشكيلته بنفسه من غير ملء تلقائي.
+السيرفر بيخزن بصمة SHA-256 للكود بس، والكود المستخدم أو محاولة ربط
+حساب مربوط أصلًا بتترفض.
