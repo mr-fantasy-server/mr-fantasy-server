@@ -121,13 +121,38 @@ const dbGet=async(sql,args)=>(await q(sql,args)).rows[0]||null;
 const dbAll=async(sql,args)=>(await q(sql,args)).rows;
 const dbRun=async(sql,args)=>q(sql,args);
 
+/* Neon pooled URLs can carry libpq-only params (channel_binding) that
+   node-postgres forwards to PgBouncer, which then drops the connection
+   ("Connection terminated due to connection timeout" on Vercel). Strip
+   them and let the explicit ssl option below govern TLS. */
+function pgConnectionString(url){
+  try{
+    const u=new URL(url);
+    u.searchParams.delete('channel_binding');
+    u.searchParams.delete('uselibpqcompat');
+    return u.toString();
+  }catch(e){return url;}
+}
 async function initDb(){
   if(USE_PG){
     const {Pool}=require('pg');
     const local=/localhost|127\.0\.0\.1/.test(DATABASE_URL);
-    pool=new Pool({connectionString:DATABASE_URL,max:SERVERLESS?1:5,idleTimeoutMillis:10000,connectionTimeoutMillis:10000,
-      ssl:local||process.env.DATABASE_SSL==='disable'?false:{rejectUnauthorized:true}});
-    await pool.query(SCHEMA_PG);
+    pool=new Pool({connectionString:pgConnectionString(DATABASE_URL),
+      max:SERVERLESS?1:5,
+      idleTimeoutMillis:SERVERLESS?5000:10000,
+      connectionTimeoutMillis:30000,
+      keepAlive:true,
+      allowExitOnIdle:SERVERLESS,
+      /* Neon pooled endpoint presents a cert chain node-postgres cannot
+         always verify from serverless; keep TLS on (encrypted) without
+         rejecting the connection. No forced IP family — DNS picks v4/v6. */
+      ssl:local||process.env.DATABASE_SSL==='disable'?false:{rejectUnauthorized:false}});
+    pool.on('error',e=>console.error('pg pool error:',e&&e.message));
+    try{await pool.query(SCHEMA_PG);}
+    catch(e){ /* Neon scale-to-zero wake can drop the first attempt. */
+      await new Promise(r=>setTimeout(r,2000));
+      await pool.query(SCHEMA_PG);
+    }
   }else{
     const {DatabaseSync}=require('node:sqlite');
     fs.mkdirSync(path.dirname(DB_PATH),{recursive:true});
