@@ -406,6 +406,7 @@ function connectEvents(){
     if(typeof document!=='undefined'&&document.hidden)return;
     if(!currentUser||!apiBase()){stopLeaguePolling();return;}
     refreshServerLeague(true);
+    if(tab==='challenges')refreshChallengeLeague(true);
   },15000);
 }
 if(typeof document!=='undefined'&&document.addEventListener){
@@ -799,7 +800,7 @@ function cardHtml(c,p,opts={}){
     ${opts.showPrice?`<span class="price">${fmt(price)}</span>`:''}${badge}${marks}
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
-    <div class="opp">${esc(oppLabel(c,p))}</div>
+    <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
     ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:gwPoints(c,p)} ${t().pts}</div>`:''}
   </div>`;
 }
@@ -848,15 +849,24 @@ function headerHtml(){
   return `<header><img src="icon.jpg" alt=""><div><h1>Mr. Fantasy</h1><div class="sub">${c?esc(c['name_'+settings.lang]||c.name_en):''} · 2026/2027</div></div><div class="sp"></div>
   ${c?`<button class="btn ghost small" onclick="changeComp()">${t().change}</button>`:''}</header>`;
 }
+function squadBuilding(){const c=comp();return !!c&&!isComplete(c,getState(c));}
 function navHtml(){
+  const building=squadBuilding();
   const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],['challenges','🏆',t().challenges],['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
-  return '<nav>'+items.map(([k,ic,nm])=>`<button class="${tab===k?'on':''}" onclick="go('${k}')"><span class="ni">${ic}</span>${nm}</button>`).join('')+'</nav>';
+  return '<nav>'+items.map(([k,ic,nm])=>{const locked=building&&(k==='points'||k==='team');
+    return `<button class="${tab===k?'on':''}${locked?' locked':''}" onclick="go('${k}')"><span class="ni">${locked?'🔒':ic}</span>${nm}</button>`;}).join('')+'</nav>';
 }
-window.go=function(k){tab=k;render();window.scrollTo(0,0);};
+window.go=function(k){
+  if(squadBuilding()&&(k==='points'||k==='team')){
+    toast(settings.lang==='ar'?'🔒 كمّل فريقك الأول من الترانسفير، وبعدها يتفتح فريقي ونقاطي':'🔒 Finish your squad in Transfers first — My Team and My Points unlock after that');
+    tab='transfers';render();window.scrollTo(0,0);return;
+  }
+  tab=k;render();window.scrollTo(0,0);
+};
 window.changeComp=function(){compId='';localStorage.removeItem(userPrefix()+'mf-comp');tab='points';render();};
-/* Entry background: Premier League + La Liga + Serie A stars only,
-   official confirmed 2026/2027 photos embedded in the APK.
-   No Confederation Cup players in the background (user request). */
+/* Entry background: Premier League + La Liga + Serie A stars, plus
+   Mohamed Hany and Ali Maaloul photos supplied by the user filling the
+   two empty spots. All embedded in the APK / PWA. */
 const STARS_BG=[
  ['هالاند','stars/haaland.png'],['يامال','stars/yamal.png'],['لاوتارو','stars/lautaro.webp'],
  ['برونو','stars/bruno.png'],['مبابي','stars/mbappe.png'],['ديبالا','stars/dybala.webp'],
@@ -867,18 +877,18 @@ const STARS_BG=[
  ['إيزاك','stars/isak.png'],['خوليان ألفاريز','stars/julian.png'],['يلديز','stars/yildiz.webp'],
  ['فودين','stars/foden.png'],['جابرييل','stars/gabriel.png'],['أوديجارد','stars/odegaard.png'],
  ['فيرتز','stars/wirtz.png'],['جاكسون','stars/jackson.png'],
+ ['محمد هاني','stars/hany.png'],['علي معلول','stars/maaloul.png'],
 ];
 function starsBgHtml(){
   return '<section class="starsHero" aria-label="نجوم الفانتازي"><div class="starsTitle">⭐ نجوم الفانتازي ⭐</div><div class="starsbg">'+STARS_BG.map(([nm,src],i)=>
     `<figure class="star s${i%7}"><img src="${src}" alt="${nm}"><figcaption>${nm}</figcaption></figure>`).join('')+'</div></section>';
 }
 function renderPicker(){
-  const icons={epl:'🏴󐁧󐁢󐁥󐁮󐁧󐁿',laliga:'🇪🇸',seriea:'🇮🇹',bundesliga:'🇩🇪',ligue1:'🇫🇷',cafcl:'🌍',cafcc:'🏆'};
   $('#app').innerHTML=headerHtml()+`<main class="picker"><div class="pickerIn">${starsBgHtml()}<div class="hero"><img src="icon.jpg" alt="Mr. Fantasy"><h2>Mr. Fantasy</h2><p>${t().choose} — ${t().chooseSub}</p>${currentUser?`<p class="welcomeUser">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)} 👑 ${esc(currentProfile.name||currentUser)}</p>`:''}</div>
-  <div class="compgrid">${DATA.competitions.map(c=>`<button class="comp" onclick="pickComp('${c.id}')"><div class="ic">${icons[c.id]||'⚽'}</div><div class="nm">${esc(c['name_'+settings.lang]||c.name_en)}</div><div class="ct">${c.teams.length} · ${c.players.length}</div></button>`).join('')}</div>
+  <div class="compgrid">${DATA.competitions.map(c=>`<button class="comp" onclick="pickComp('${c.id}')"><div class="ic"><img class="compLogo" src="logos/${c.id}.png" alt=""></div><div class="nm">${esc(c['name_'+settings.lang]||c.name_en)}</div><div class="ct">${c.teams.length} · ${c.players.length}</div></button>`).join('')}</div>
   <div class="panel glass"><h3>${t().settings}</h3>${settingsHtml(true)}</div></div></main>`;
 }
-window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-comp',id);tab='points';render();refreshData(false);};
+window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-comp',id);tab=squadBuilding()?'transfers':'points';render();refreshData(false);};
 function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
@@ -938,6 +948,7 @@ function render(){
   if(!currentUser){renderAuth();return;}
   if(!compId||!comp()){renderPicker();return;}
   const c=comp(),s=getState(c);
+  if(!isComplete(c,s)&&(tab==='points'||tab==='team'))tab='transfers';
   let body='';
   if(tab==='points'){
     const anyLive=s.squad.some(id=>isLive(c,playerOf(c,id).team));
@@ -984,7 +995,6 @@ function render(){
   }
   $('#app').innerHTML=headerHtml()+'<main>'+body+'</main>'+navHtml();
   if(tab==='team')attachDrag(c,s);
-  if(tab==='challenges')filterChallenge();
 }
 /* ---------- player tap / profile ---------- */
 window.playerTap=function(id,mode){
@@ -1292,36 +1302,38 @@ window.confirmTransfers=function(){
 };
 /* ---------- challenges ----------
    Muse sets the challenge: an approved weekly schedule until the end of
-   the season. Each challenge names its league and its condition; the
-   user adds 6 players from that league, unlimited budget unless the
-   condition restricts positions/teams. Picks are stored in the
-   challenge league's own state (keyed by the challenge start date), so
-   the same weekly challenge is seen from every section and syncs with
-   that league. */
+   the season. Each challenge names its event condition and multiplier
+   and is OPEN TO ALL LEAGUES: the user adds 6 players from any league,
+   unlimited budget. Picks live in a dedicated challenge store synced
+   with the account (state compId "challenges"), and the cumulative
+   challenge points are reported to the server (points compId
+   "challenges") so the challenges standings sync between accounts.
+   The six slots sit on a pitch like Transfers: tap + and the player
+   filter sheet opens (league + search), tap a player to remove him. */
 const CHALLENGE_SIZE=6;
 const CHALLENGE_SCHEDULE=[
- {date:'2026-12-21',comp:'cafcc',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
- {date:'2026-12-28',comp:'epl',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
- {date:'2027-01-04',comp:'laliga',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
- {date:'2027-01-11',comp:'seriea',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
- {date:'2027-01-18',comp:'bundesliga',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
- {date:'2027-01-25',comp:'ligue1',ar:'رأسية قاتلة',en:'Killer Header',event:'headerGoal',mult:2,ruleAr:'أي لاعب يجيب هدف بالرأس، نقاطه تتضرب في 2',ruleEn:'Any player who scores a header gets his points doubled (×2)'},
- {date:'2027-02-01',comp:'cafcl',ar:'نجم الماتش',en:'Man of the Match',event:'topRating',mult:2,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه، نقاطه تتضرب في 2',ruleEn:'Any player with the highest rating in his match gets his points doubled (×2)'},
- {date:'2027-02-08',comp:'cafcc',ar:'ماكينة الاسترجاع',en:'Recovery Machine',event:'recoveries6',mult:2,ruleAr:'أي لاعب يسترجع الكرة 6 مرات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 6+ ball recoveries gets his points doubled (×2)'},
- {date:'2027-02-15',comp:'epl',ar:'المفتاح',en:'The Key',event:'keyPasses5',mult:2,ruleAr:'أي لاعب يعمل 5 تمريرات مفتاحية أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ key passes gets his points doubled (×2)'},
- {date:'2027-02-22',comp:'laliga',ar:'الثنائية',en:'The Brace',event:'goals2',mult:2,ruleAr:'أي لاعب يجيب هدفين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player who scores 2 goals gets his points doubled (×2)'},
- {date:'2027-03-01',comp:'seriea',ar:'تسعين دقيقة صمود',en:'90 Minutes of Steel',event:'cs90',mult:2,ruleAr:'أي لاعب يلعب 90 دقيقة ويطلع بكلين شيت، نقاطه تتضرب في 2',ruleEn:'Any player who plays 90 minutes with a clean sheet gets his points doubled (×2)'},
- {date:'2027-03-08',comp:'bundesliga',ar:'المراوغ',en:'The Dribbler',event:'dribbles3',mult:2,ruleAr:'أي لاعب يعمل 3 مراوغات ناجحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3+ successful dribbles gets his points doubled (×2)'},
- {date:'2027-03-15',comp:'ligue1',ar:'هدف وأسيست',en:'Goal and Assist',event:'goalAssist',mult:2,ruleAr:'أي لاعب يجيب هدف ويعمل أسيست في نفس الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with a goal and an assist in the same match gets his points doubled (×2)'},
- {date:'2027-03-22',comp:'cafcl',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
- {date:'2027-03-29',comp:'cafcc',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
- {date:'2027-04-05',comp:'epl',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
- {date:'2027-04-12',comp:'laliga',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
- {date:'2027-04-19',comp:'seriea',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
- {date:'2027-04-26',comp:'bundesliga',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
- {date:'2027-05-03',comp:'ligue1',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
- {date:'2027-05-10',comp:'cafcc',ar:'هاتريك المساهمات',en:'Contribution Hat-trick',event:'contrib3',mult:3,ruleAr:'أي لاعب يساهم في 3 أهداف أو أكتر (أهداف + أسيستات)، نقاطه تتضرب في 3',ruleEn:'Any player with 3+ goal contributions gets his points tripled (×3)'},
- {date:'2027-05-17',comp:'epl',ar:'نجم الحسم',en:'Decider Star',event:'topRatingContrib',mult:3,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه ويساهم بهدف أو أسيست، نقاطه تتضرب في 3',ruleEn:'Any player with the top match rating and a goal or assist gets his points tripled (×3)'},
+ {date:'2026-12-21',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
+ {date:'2026-12-28',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-01-04',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
+ {date:'2027-01-11',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
+ {date:'2027-01-18',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
+ {date:'2027-01-25',ar:'رأسية قاتلة',en:'Killer Header',event:'headerGoal',mult:2,ruleAr:'أي لاعب يجيب هدف بالرأس، نقاطه تتضرب في 2',ruleEn:'Any player who scores a header gets his points doubled (×2)'},
+ {date:'2027-02-01',ar:'نجم الماتش',en:'Man of the Match',event:'topRating',mult:2,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه، نقاطه تتضرب في 2',ruleEn:'Any player with the highest rating in his match gets his points doubled (×2)'},
+ {date:'2027-02-08',ar:'ماكينة الاسترجاع',en:'Recovery Machine',event:'recoveries6',mult:2,ruleAr:'أي لاعب يسترجع الكرة 6 مرات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 6+ ball recoveries gets his points doubled (×2)'},
+ {date:'2027-02-15',ar:'المفتاح',en:'The Key',event:'keyPasses5',mult:2,ruleAr:'أي لاعب يعمل 5 تمريرات مفتاحية أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ key passes gets his points doubled (×2)'},
+ {date:'2027-02-22',ar:'الثنائية',en:'The Brace',event:'goals2',mult:2,ruleAr:'أي لاعب يجيب هدفين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player who scores 2 goals gets his points doubled (×2)'},
+ {date:'2027-03-01',ar:'تسعين دقيقة صمود',en:'90 Minutes of Steel',event:'cs90',mult:2,ruleAr:'أي لاعب يلعب 90 دقيقة ويطلع بكلين شيت، نقاطه تتضرب في 2',ruleEn:'Any player who plays 90 minutes with a clean sheet gets his points doubled (×2)'},
+ {date:'2027-03-08',ar:'المراوغ',en:'The Dribbler',event:'dribbles3',mult:2,ruleAr:'أي لاعب يعمل 3 مراوغات ناجحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3+ successful dribbles gets his points doubled (×2)'},
+ {date:'2027-03-15',ar:'هدف وأسيست',en:'Goal and Assist',event:'goalAssist',mult:2,ruleAr:'أي لاعب يجيب هدف ويعمل أسيست في نفس الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with a goal and an assist in the same match gets his points doubled (×2)'},
+ {date:'2027-03-22',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
+ {date:'2027-03-29',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
+ {date:'2027-04-05',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
+ {date:'2027-04-12',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-04-19',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
+ {date:'2027-04-26',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
+ {date:'2027-05-03',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
+ {date:'2027-05-10',ar:'هاتريك المساهمات',en:'Contribution Hat-trick',event:'contrib3',mult:3,ruleAr:'أي لاعب يساهم في 3 أهداف أو أكتر (أهداف + أسيستات)، نقاطه تتضرب في 3',ruleEn:'Any player with 3+ goal contributions gets his points tripled (×3)'},
+ {date:'2027-05-17',ar:'نجم الحسم',en:'Decider Star',event:'topRatingContrib',mult:3,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه ويساهم بهدف أو أسيست، نقاطه تتضرب في 3',ruleEn:'Any player with the top match rating and a goal or assist gets his points tripled (×3)'},
 ];
 function challengeDate(ds){const[a,b,c]=ds.split('-').map(Number);return new Date(a,b-1,c);}
 function currentChallenge(now){
@@ -1334,12 +1346,49 @@ function currentChallenge(now){
   const last=CHALLENGE_SCHEDULE[CHALLENGE_SCHEDULE.length-1];
   return{ch:last,idx:CHALLENGE_SCHEDULE.length-1,phase:'ended',start:challengeDate(last.date),end:null,next:null};
 }
+/* A pick is {comp,id}: any league's player. The store syncs with the
+   account under compId "challenges"; history keeps each week's total
+   so the standings total is cumulative across the season. */
+function challengeEntryOk(e){
+  if(!e||typeof e!=='object')return false;
+  const cc=DATA.competitions.find(x=>x.id===e.comp);
+  return !!cc&&!!playerOf(cc,e.id);
+}
+function loadChallengeStore(cur){
+  let store=null;
+  try{store=JSON.parse(localStorage.getItem(userPrefix()+'mf-state-challenges'));}catch(e){}
+  if(!store||typeof store!=='object'){
+    store={week:'',picks:[],history:{}};
+    /* migrate picks saved by the old single-league version */
+    for(const c of DATA.competitions){
+      const old=loadState(c.id);
+      if(old&&old.challenge&&old.challenge.week===cur.ch.date&&Array.isArray(old.challenge.picks)&&old.challenge.picks.length){
+        store.week=cur.ch.date;
+        store.picks=old.challenge.picks.map(id=>({comp:c.id,id}));
+        break;
+      }
+    }
+  }
+  if(!store.history||typeof store.history!=='object')store.history={};
+  store.picks=Array.isArray(store.picks)?store.picks:[];
+  return store;
+}
+function saveChallengeStore(store){
+  localStorage.setItem(userPrefix()+'mf-state-challenges',JSON.stringify(store));
+  queueStateSync('challenges',store);
+}
 function challengeContext(){
-  const cur=currentChallenge();const cc=DATA.competitions.find(x=>x.id===cur.ch.comp);
-  const s=getState(cc);
-  const saved=(s.challenge&&s.challenge.week===cur.ch.date&&(!s.challenge.comp||s.challenge.comp===cc.id))?s.challenge.picks:[];
-  const picks=[...new Set(saved)].filter(id=>playerOf(cc,id)).slice(0,CHALLENGE_SIZE);
-  return{...cur,cc,s,picks};
+  const cur=currentChallenge();
+  const store=loadChallengeStore(cur);
+  const seen=new Set(),picks=[];
+  if(store.week===cur.ch.date){
+    for(const e of store.picks){
+      const k=e&&e.comp+':'+e.id;
+      if(!challengeEntryOk(e)||seen.has(k)||picks.length>=CHALLENGE_SIZE)continue;
+      seen.add(k);picks.push({comp:e.comp,id:e.id});
+    }
+  }
+  return{...cur,store,picks};
 }
 function challengeRuleText(ch){return settings.lang==='ar'?ch.ruleAr:ch.ruleEn;}
 function challengeTitle(ch){return settings.lang==='ar'?ch.ar:ch.en;}
@@ -1347,34 +1396,12 @@ function challengeCompName(cc){return cc['name_'+settings.lang]||cc.name_en;}
 function challengeDateLabel(ds){
   return challengeDate(ds).toLocaleDateString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'numeric'});
 }
-/* Hard condition check for a tentative pick list. Minimum-position
-   requirements are enforced by reserving enough remaining slots, so a
-   team can never be completed in a way that breaks the condition. */
-function challengePickOk(cc,ch,picks){
-  const ps=picks.map(id=>playerOf(cc,id));
-  if(ps.some(p=>!p)||new Set(picks).size!==picks.length||picks.length>CHALLENGE_SIZE)return false;
-  if(ch.only&&ps.some(p=>!ch.only.includes(p.pos)))return false;
-  if(ch.teams&&ps.some(p=>!ch.teams.includes(String(p.team))))return false;
-  if(ch.exact){
-    for(const p of ps)if(!ch.exact.some(e=>e.team===String(p.team)))return false;
-    for(const e of ch.exact){
-      const n=ps.filter(p=>String(p.team)===e.team).length;
-      if(n>e.n)return false;
-      if(e.n-n>CHALLENGE_SIZE-picks.length)return false;
-    }
-  }
-  if(ch.min){
-    let deficit=0;
-    for(const pos in ch.min){
-      const n=ps.filter(p=>p.pos===Number(pos)).length;
-      if(n<ch.min[pos])deficit+=ch.min[pos]-n;
-    }
-    if(deficit>CHALLENGE_SIZE-picks.length)return false;
-  }
-  return true;
+function challengePickOk(ch,picks){
+  const keys=picks.map(e=>e.comp+':'+e.id);
+  return picks.length<=CHALLENGE_SIZE&&new Set(keys).size===keys.length&&picks.every(challengeEntryOk);
 }
-function challengeComplete(cc,ch,picks){
-  return picks.length===CHALLENGE_SIZE&&challengePickOk(cc,ch,picks);
+function challengeComplete(ch,picks){
+  return picks.length===CHALLENGE_SIZE&&challengePickOk(ch,picks);
 }
 
 /* Event multiplier: a picked player who hits the week's event condition
@@ -1418,28 +1445,86 @@ function challengeEventMet(ch,p){
     default:return false;
   }
 }
-function challengePlayerPoints(cc,ch,p){
+function challengeEntryComp(e){return DATA.competitions.find(x=>x.id===e.comp);}
+function challengeEntryPlayer(e){const cc=challengeEntryComp(e);return cc?playerOf(cc,e.id):null;}
+function challengePlayerPoints(ch,e){
+  const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+  if(!cc||!p)return 0;
   const base=gwPoints(cc,p);
   return challengeEventMet(ch,p)?base*(ch.mult||2):base;
 }
-function challengesHtml(c,s){
-  const ctx=challengeContext();const{ch,cc,picks,phase,next}=ctx;
-  const total=picks.reduce((a,id)=>{const p=playerOf(cc,id);return a+(p?challengePlayerPoints(cc,ch,p):0);},0);
-  const done=challengeComplete(cc,ch,picks);
-  const icons={epl:'🏴󐁧󐁢󐁥󐁮󐁧󐁿',laliga:'🇪🇸',seriea:'🇮🇹',bundesliga:'🇩🇪',ligue1:'🇫🇷',cafcl:'🌍',cafcc:'🏆'};
-  const empty=Array.from({length:CHALLENGE_SIZE-picks.length},()=>`<div class="pcard empty"><span class="plus">+</span></div>`).join('');
-  const schedule=CHALLENGE_SCHEDULE.map((x,i)=>{
-    const xc=DATA.competitions.find(y=>y.id===x.comp);
-    return `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeDateLabel(x.date)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>${esc(challengeCompName(xc))} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`;
-  }).join('');
+function challengeTotal(ctx,picks){
+  return (picks||ctx.picks).reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0);
+}
+function challengeCumulative(store){
+  return Object.values(store.history||{}).reduce((a,v)=>a+(+v||0),0);
+}
+/* Report cumulative challenge points to the server standings. Only
+   active/ended weeks count; an upcoming week's picks are preparation. */
+function syncChallengePoints(ctx){
+  if(ctx.phase==='upcoming')return;
+  const total=challengeTotal(ctx);
+  if(ctx.store.history[ctx.ch.date]!==total){
+    ctx.store.history[ctx.ch.date]=total;
+    saveChallengeStore(ctx.store);
+  }
+  queueSync({type:'points',compId:'challenges',total:challengeCumulative(ctx.store),
+    gw:ctx.idx+1,gwPoints:total});
+}
+let challengeLeague=null,challengeLeagueAt=0;
+async function refreshChallengeLeague(force){
+  if(!apiBase()||!currentUser||!hasServerSession())return;
+  if(!force&&Date.now()-challengeLeagueAt<10000)return;
+  challengeLeagueAt=Date.now();
+  try{
+    await flushSync();
+    challengeLeague=await apiFetch('/leagues/challenges');
+    if(tab==='challenges')render();
+  }catch(e){}
+}
+function challengeStandingsHtml(ctx){
   const ar=settings.lang==='ar';
-  const how=ar?`اختار 6 لاعبين من ${challengeCompName(cc)} بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}.`:`Pick 6 players from ${challengeCompName(cc)} with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}.`;
+  const mine=challengeCumulative(ctx.store);
+  let rows='';
+  if(challengeLeague&&Array.isArray(challengeLeague.people)&&challengeLeague.people.length){
+    const people=[...challengeLeague.people].sort((a,b)=>b.pts-a.pts);
+    rows=`<table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
+      ${people.map((m,i)=>`<tr><td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${currentProfile.name&&m.name===currentProfile.name?' ⭐':''}</span></td><td><b>${m.pts}</b></td></tr>`).join('')}</table>`;
+  }else{
+    rows=`<p class="note">${ar?'جارٍ تحميل ترتيب التحديات من السيرفر… نقطك في التحديات لحد دلوقتي':'Loading the challenges standings… your challenge points so far'}: <b>${mine}</b></p>`;
+  }
+  return `<div class="panel"><h3>🏆 ${ar?'ترتيب التحديات':'Challenges standings'}</h3>
+    <p class="note">🌐 ${ar?'أكتر ناس جايبة نقط في التحديات، وبيتحدث على طول لكل اللي داخلين':'Most challenge points, updated live for everyone'}</p>${rows}</div>`;
+}
+function challengesHtml(c,s){
+  const ctx=challengeContext();const{ch,picks,phase,next}=ctx;
+  const total=challengeTotal(ctx);
+  const done=challengeComplete(ch,picks);
+  syncChallengePoints(ctx);
+  refreshChallengeLeague(false);
+  const ar=settings.lang==='ar';
+  const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
+    `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeDateLabel(x.date)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
+  ).join('');
+  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}.`;
+  const slot=i=>{
+    const e=picks[i];
+    if(!e)return phase==='ended'
+      ?`<div class="pcard empty"><span class="plus">+</span></div>`
+      :`<div class="pcard empty" onclick="challengePick()"><span class="plus">+</span><div class="opp" style="color:#fff">${ar?'اختار لاعب':'Pick a player'}</div></div>`;
+    const cc=challengeEntryComp(e),p=challengeEntryPlayer(e),met=challengeEventMet(ch,p);
+    return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(ch,e),
+      badgeText:met?'×'+(ch.mult||2):'',subLabel:challengeCompName(cc),
+      onclick:phase==='ended'?'':`challengeTap('${e.comp}','${e.id}')`});
+  };
+  const pitch=`<div class="pitch chalPitch">${[[0,1],[2,3],[4,5]].map(row=>
+    `<div class="row">${row.map(slot).join('')}</div>`).join('')}</div>`;
   return `<div class="panel blacklist">
   <div class="chalBanner">
     <div class="chalBannerTop">🏆 ${ar?'تحدي الأسبوع ده':t().challenge}</div>
     <div class="chalBannerName">⚡ ${esc(challengeTitle(ch))}</div>
     <div class="chalChips">
-      <span class="chalChip">${icons[ch.comp]||'⚽'} ${esc(challengeCompName(cc))}</span>
+      <span class="chalChip">🌐 ${ar?'كل الدوريات':'All leagues'}</span>
       <span class="chalChip">📅 ${challengeDateLabel(ch.date)}</span>
       <span class="chalChip mult">×${ch.mult||2}</span>
     </div>
@@ -1449,43 +1534,80 @@ function challengesHtml(c,s){
   </div>
   <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${t().total}: <b>${total}</b></p>
   ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
-  <div class="chalRow">${picks.map(id=>{const p=playerOf(cc,id);const met=challengeEventMet(ch,p);return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(cc,ch,p),badgeText:met?'×'+(ch.mult||2):'',onclick:phase==='ended'?'':`challengeTap('${id}')`});}).join('')}${empty}</div>
+  ${pitch}
   ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
-  ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — ${esc(challengeCompName(DATA.competitions.find(y=>y.id===next.comp)))}</p>`:''}
-  ${phase==='ended'?'':`<input id="cq" placeholder="${t().search}" oninput="filterChallenge()"><div id="clist"></div>`}
+  ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — 🌐 ${ar?'كل الدوريات':'All leagues'}</p>`:''}
   </div>
+  ${challengeStandingsHtml(ctx)}
   <div class="panel"><h3>🗓️ ${t().chalSchedule}</h3>${schedule}</div>`;
 }
-window.filterChallenge=function(){
-  const listEl=$('#clist');if(!listEl)return;
-  const{ch,cc,picks,phase}=challengeContext();
-  if(phase==='ended'){listEl.innerHTML='';return;}
-  const q=($('#cq')?.value||'').toLowerCase();
-  let list=cc.players.filter(p=>!picks.includes(p.id)&&challengePickOk(cc,ch,[...picks,p.id])
-    &&(!q||p.full.toLowerCase().includes(q)||p.name.toLowerCase().includes(q)||teamOf(cc,p.team).name.toLowerCase().includes(q)));
-  list.sort((a,b)=>b.points-a.points);
-  listEl.innerHTML=list.slice(0,50).map(p=>`<button class="listitem" onclick="challengeAdd('${p.id}')">${photoHtml(cc,p,'list')}
-    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${t().pos[p.pos]}</span></span><b>${p.points}</b></button>`).join('');
-};
-function saveChallenge(ctx,picks){
-  ctx.s.challenge={week:ctx.ch.date,comp:ctx.cc.id,picks};
-  saveState(ctx.s,ctx.cc.id);render();
-}
-window.challengeAdd=function(id){
+/* Transfers-style filter sheet, opened from an empty + slot on the
+   challenge pitch. League filter covers every league. */
+window.challengePick=function(){
   const ctx=challengeContext();
   if(ctx.phase==='ended')return;
-  if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.includes(id))return;
-  if(!challengePickOk(ctx.cc,ctx.ch,[...ctx.picks,id])){toast('📌 '+challengeRuleText(ctx.ch));return;}
-  saveChallenge(ctx,[...ctx.picks,id]);
+  if(ctx.picks.length>=CHALLENGE_SIZE){toast(t().chalDone);return;}
+  const ar=settings.lang==='ar';
+  openSheet(`<h3>🏆 ${esc(challengeTitle(ctx.ch))} · ${ctx.picks.length}/${CHALLENGE_SIZE}</h3>
+    <input id="cq" placeholder="${t().search}" oninput="filterChallenge()">
+    <div class="filters">
+      <select id="cleague" onchange="filterChallenge()"><option value="">🌐 ${ar?'كل الدوريات':'All leagues'}</option>
+      ${DATA.competitions.map(cc=>`<option value="${cc.id}">${esc(challengeCompName(cc))}</option>`).join('')}</select>
+      <select id="csort" onchange="filterChallenge()"><option value="points">${t().sortPoints}</option><option value="price">${t().sortPrice}</option></select>
+    </div>
+    <div id="clist"></div>`);
+  filterChallenge();
+};
+window.filterChallenge=function(){
+  const listEl=$('#clist');if(!listEl)return;
+  const ctx=challengeContext();
+  if(ctx.phase==='ended'){listEl.innerHTML='';return;}
+  const q=($('#cq')?.value||'').toLowerCase();
+  const lf=$('#cleague')?.value||'';
+  const sort=$('#csort')?.value||'points';
+  const picked=new Set(ctx.picks.map(e=>e.comp+':'+e.id));
+  let pool=[];
+  for(const cc of DATA.competitions){
+    if(lf&&cc.id!==lf)continue;
+    for(const p of cc.players){
+      if(picked.has(cc.id+':'+p.id))continue;
+      if(q&&!p.full.toLowerCase().includes(q)&&!p.name.toLowerCase().includes(q)
+        &&!teamOf(cc,p.team).name.toLowerCase().includes(q)
+        &&!challengeCompName(cc).toLowerCase().includes(q))continue;
+      pool.push({cc,p});
+    }
+  }
+  pool.sort((a,b)=>sort==='price'?a.p.price-b.p.price:b.p.points-a.p.points);
+  listEl.innerHTML=pool.slice(0,60).map(({cc,p})=>
+    `<button class="listitem" onclick="challengeAdd('${cc.id}','${p.id}')">${photoHtml(cc,p,'list')}
+    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]}</span></span><b>${p.points}</b></button>`).join('')
+    ||'<p class="note">—</p>';
+};
+function saveChallenge(ctx,picks){
+  ctx.store.week=ctx.ch.date;
+  ctx.store.picks=picks;
+  ctx.picks=picks;
+  if(ctx.phase!=='upcoming')ctx.store.history[ctx.ch.date]=challengeTotal(ctx,picks);
+  saveChallengeStore(ctx.store);
+  syncChallengePoints(ctx);
+  closeSheet();render();
+}
+window.challengeAdd=function(compId,id){
+  const ctx=challengeContext();
+  if(ctx.phase==='ended')return;
+  const entry={comp:compId,id};
+  if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.some(e=>e.comp===compId&&e.id===id))return;
+  if(!challengePickOk(ctx.ch,[...ctx.picks,entry])){toast('📌 '+challengeRuleText(ctx.ch));return;}
+  saveChallenge(ctx,[...ctx.picks,entry]);
   if(ctx.picks.length+1===CHALLENGE_SIZE)toast(t().chalDone);
 };
 window.challengeClear=function(){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
   saveChallenge(ctx,[]);
 };
-window.challengeTap=function(id){
+window.challengeTap=function(compId,id){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
-  saveChallenge(ctx,ctx.picks.filter(x=>x!==id));
+  saveChallenge(ctx,ctx.picks.filter(e=>!(e.comp===compId&&e.id===id)));
 };
 /* ---------- leagues ---------- */
 function leaguesHtml(c,s){
