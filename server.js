@@ -520,6 +520,30 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,{token:await makeSession(user.id),user:await publicUserWithClaim(user)});
     }
 
+    /* Password recovery without email: a Confederation participant can set
+       a new password with their private claim code, even after it was used
+       to link the account — but only if that code's row is claimed by the
+       account with this email. Knowing someone else's code is not enough
+       unless it is bound to this exact account. */
+    if(p==='/auth/reset-claim'&&req.method==='POST'){
+      const b=await readBody(req);
+      const email=String(b.email||'').trim().toLowerCase();
+      const code=b.claimCode||b.code||'';
+      if(rateLimited('reset-claim:'+req.socket.remoteAddress+':'+email))
+        return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+      const prob=passwordProblem(b.password||'');
+      if(prob)return send(res,400,{error:prob});
+      if(!normalizeClaimCode(code))return send(res,400,{error:'اكتب كود استلام صفك في الكونفدرالية'});
+      const user=await dbGet('SELECT * FROM users WHERE email=?',[email]);
+      const row=await dbGet('SELECT * FROM seed_people WHERE claim_code_hash=?',[claimCodeHash(code)]);
+      if(!user||!row||row.claimed_by!==user.id)
+        return send(res,403,{error:'الكود ده مش مربوط بالحساب ده. اتأكد من الإيميل وكود استلام صفك، أو كلم صاحب الدوري'});
+      await dbRun('UPDATE users SET pw_hash=? WHERE id=?',[hashPassword(b.password),user.id]);
+      await dbRun('DELETE FROM reset_codes WHERE email=?',[email]);
+      await dbRun('DELETE FROM sessions WHERE user_id=?',[user.id]);
+      return send(res,200,{token:await makeSession(user.id),user:await publicUserWithClaim(user)});
+    }
+
     const user=await authUser(req);
     if(!user)return send(res,401,{error:'unauthorized'});
 
