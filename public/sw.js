@@ -1,5 +1,5 @@
 // Mr. Fantasy service worker — static shell only, API is never cached.
-const CACHE='mr-fantasy-pwa-v7';
+const CACHE='mr-fantasy-pwa-v8';
 const ASSETS=["/", "/index.html", "/app.js", "/data.js", "/pwa.js", "/manifest.webmanifest", "/icon.jpg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/apple-touch-icon.png", "/jerseys/ahli-tripoli.png", "/jerseys/al-ahly.png", "/jerseys/as-far.png", "/jerseys/asko-kara.png", "/jerseys/azam.png", "/jerseys/black-bulls.png", "/jerseys/crb.png", "/jerseys/durban-city.png", "/jerseys/maniema.png", "/jerseys/primeiro.png", "/jerseys/raja.png", "/jerseys/real-bamako.png", "/jerseys/red-arrows.png", "/jerseys/sfaxien.png", "/jerseys/singida.png", "/jerseys/usma.png", "/stars/barella.webp", "/stars/bellingham.png", "/stars/bruno.png", "/stars/dybala.webp", "/stars/foden.png", "/stars/gabriel.png", "/stars/haaland.png", "/stars/isak.png", "/stars/jackson.png", "/stars/julian.png", "/stars/lautaro.webp", "/stars/mbappe.png", "/stars/modric.webp", "/stars/odegaard.png", "/stars/palmer.png", "/stars/pedri.png", "/stars/pulisic.webp", "/stars/raphinha.png", "/stars/rice.png", "/stars/saka.png", "/stars/thuram.webp", "/stars/vandijk.png", "/stars/vinicius.png", "/stars/wirtz.png", "/stars/yamal.png", "/stars/yildiz.webp", "/stars/hany.png", "/stars/maaloul.png", "/logos/epl.png", "/logos/laliga.png", "/logos/seriea.png", "/logos/bundesliga.png", "/logos/ligue1.png", "/logos/cafcl.png", "/logos/cafcc.png"];
 const API=/^\/(health|events|auth\/|me\/|leagues\/)/;
 self.addEventListener('install',e=>{
@@ -11,6 +11,7 @@ self.addEventListener('activate',e=>{
 self.addEventListener('fetch',e=>{
   const url=new URL(e.request.url);
   if(e.request.method!=='GET'||url.origin!==location.origin||API.test(url.pathname))return; // network only
+  if(url.pathname==='/download.html'||url.pathname==='/Mr-Fantasy.apk')return; // download page/APK: always fresh from network, never cached
   if(e.request.mode==='navigate'){
     e.respondWith(fetch(e.request).then(r=>{const c=r.clone();caches.open(CACHE).then(k=>k.put('/index.html',c));return r;}).catch(()=>caches.match('/index.html')));
     return;
