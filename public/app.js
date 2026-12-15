@@ -783,7 +783,7 @@ function gwAssistsOf(p){return p.gwAssists!=null?p.gwAssists:((p.matchStats&&p.m
 function cardHtml(c,p,opts={}){
   const s=opts.state;const live=isLive(c,p.team);
   const price=opts.price!=null?opts.price:p.price;
-  const badge=s&&s.captain===p.id?'<span class="badge">C</span>':(s&&s.vice===p.id?'<span class="badge">V</span>':'');
+  const badge=opts.badgeText?`<span class="badge mult">${esc(opts.badgeText)}</span>`:(s&&s.captain===p.id?'<span class="badge">C</span>':(s&&s.vice===p.id?'<span class="badge">V</span>':''));
   /* Points tab only: goal/assist marks + a professional glow effect in the
      card background when the player scored/assisted this round. The card
      shape, photo/shirt, name and points stay exactly as they are. */
@@ -797,7 +797,7 @@ function cardHtml(c,p,opts={}){
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
     <div class="opp">${esc(oppLabel(c,p))}</div>
-    ${opts.showPoints?`<div class="pts ${live?'live':''}">${gwPoints(c,p)} ${t().pts}</div>`:''}
+    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:gwPoints(c,p)} ${t().pts}</div>`:''}
   </div>`;
 }
 function pitchHtml(c,s,mode){
@@ -1297,28 +1297,28 @@ window.confirmTransfers=function(){
    that league. */
 const CHALLENGE_SIZE=6;
 const CHALLENGE_SCHEDULE=[
- {date:'2026-12-21',comp:'cafcc',ar:'ملوك أفريقيا',en:'Kings of Africa',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
- {date:'2026-12-28',comp:'epl',ar:'نجوم البوكسينج داي',en:'Boxing Day Stars',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
- {date:'2027-01-04',comp:'laliga',ar:'كلاسيكو النجوم',en:'El Clásico Stars',ruleAr:'6 لاعبين من برشلونة وريال مدريد بس',ruleEn:'6 players from Barcelona and Real Madrid only',teams:['83','86']},
- {date:'2027-01-11',comp:'seriea',ar:'جدار إيطاليا',en:'The Italian Wall',ruleAr:'حارس ومدافعين بس',ruleEn:'Goalkeeper and defenders only',only:[1,2],min:{1:1,2:3}},
- {date:'2027-01-18',comp:'bundesliga',ar:'ماكينات الأهداف',en:'Goal Machines',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
- {date:'2027-01-25',comp:'ligue1',ar:'سحرة باريس والباقي',en:'Paris Wizards & the Rest',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
- {date:'2027-02-01',comp:'cafcl',ar:'عمالقة القارة',en:'Giants of the Continent',ruleAr:'6 لاعبين من دوري أبطال أفريقيا',ruleEn:'6 players from the CAF Champions League'},
- {date:'2027-02-08',comp:'cafcc',ar:'تحدي الأهلي والرجاء',en:'Al Ahly vs Raja Challenge',ruleAr:'3 من الأهلي و3 من الرجاء',ruleEn:'3 from Al Ahly and 3 from Raja',exact:[{team:'10207',n:3},{team:'8618',n:3}]},
- {date:'2027-02-15',comp:'epl',ar:'صانعي اللعب',en:'The Playmakers',ruleAr:'لاعبي وسط بس',ruleEn:'Midfielders only',only:[3]},
- {date:'2027-02-22',comp:'laliga',ar:'هدافي الليجا',en:'LaLiga Scorers',ruleAr:'مهاجمين بس',ruleEn:'Forwards only',only:[4]},
- {date:'2027-03-01',comp:'seriea',ar:'ديربي ميلانو وروما',en:'Milan & Rome Derby',ruleAr:'6 لاعبين من ميلان وإنتر وروما بس',ruleEn:'6 players from Milan, Inter and Roma only',teams:['103','110','104']},
- {date:'2027-03-08',comp:'bundesliga',ar:'شباب البوندسليجا',en:'Bundesliga Youth',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
- {date:'2027-03-15',comp:'ligue1',ar:'سرعة ومهارة',en:'Pace & Skill',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
- {date:'2027-03-22',comp:'cafcl',ar:'تحدي الشمال والجنوب',en:'North vs South Challenge',ruleAr:'6 لاعبين من دوري أبطال أفريقيا',ruleEn:'6 players from the CAF Champions League'},
- {date:'2027-03-29',comp:'cafcc',ar:'نجوم دوريك',en:'Stars of Your League',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
- {date:'2027-04-05',comp:'epl',ar:'سباق اللقب',en:'The Title Race',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
- {date:'2027-04-12',comp:'laliga',ar:'صراع القمة',en:'Battle at the Top',ruleAr:'6 لاعبين من الدوري الإسباني',ruleEn:'6 players from LaLiga'},
- {date:'2027-04-19',comp:'seriea',ar:'كاتيناتشو',en:'Catenaccio',ruleAr:'6 لاعبين من الدوري الإيطالي',ruleEn:'6 players from Serie A'},
- {date:'2027-04-26',comp:'bundesliga',ar:'مهرجان الأهداف',en:'Festival of Goals',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
- {date:'2027-05-03',comp:'ligue1',ar:'أبطال فرنسا',en:'Champions of France',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
- {date:'2027-05-10',comp:'cafcc',ar:'طريق النهائي',en:'Road to the Final',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
- {date:'2027-05-17',comp:'epl',ar:'جولة الحسم',en:'The Decider',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
+ {date:'2026-12-21',comp:'cafcc',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
+ {date:'2026-12-28',comp:'epl',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-01-04',comp:'laliga',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
+ {date:'2027-01-11',comp:'seriea',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
+ {date:'2027-01-18',comp:'bundesliga',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
+ {date:'2027-01-25',comp:'ligue1',ar:'رأسية قاتلة',en:'Killer Header',event:'headerGoal',mult:2,ruleAr:'أي لاعب يجيب هدف بالرأس، نقاطه تتضرب في 2',ruleEn:'Any player who scores a header gets his points doubled (×2)'},
+ {date:'2027-02-01',comp:'cafcl',ar:'نجم الماتش',en:'Man of the Match',event:'topRating',mult:2,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه، نقاطه تتضرب في 2',ruleEn:'Any player with the highest rating in his match gets his points doubled (×2)'},
+ {date:'2027-02-08',comp:'cafcc',ar:'ماكينة الاسترجاع',en:'Recovery Machine',event:'recoveries6',mult:2,ruleAr:'أي لاعب يسترجع الكرة 6 مرات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 6+ ball recoveries gets his points doubled (×2)'},
+ {date:'2027-02-15',comp:'epl',ar:'المفتاح',en:'The Key',event:'keyPasses5',mult:2,ruleAr:'أي لاعب يعمل 5 تمريرات مفتاحية أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ key passes gets his points doubled (×2)'},
+ {date:'2027-02-22',comp:'laliga',ar:'الثنائية',en:'The Brace',event:'goals2',mult:2,ruleAr:'أي لاعب يجيب هدفين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player who scores 2 goals gets his points doubled (×2)'},
+ {date:'2027-03-01',comp:'seriea',ar:'تسعين دقيقة صمود',en:'90 Minutes of Steel',event:'cs90',mult:2,ruleAr:'أي لاعب يلعب 90 دقيقة ويطلع بكلين شيت، نقاطه تتضرب في 2',ruleEn:'Any player who plays 90 minutes with a clean sheet gets his points doubled (×2)'},
+ {date:'2027-03-08',comp:'bundesliga',ar:'المراوغ',en:'The Dribbler',event:'dribbles3',mult:2,ruleAr:'أي لاعب يعمل 3 مراوغات ناجحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3+ successful dribbles gets his points doubled (×2)'},
+ {date:'2027-03-15',comp:'ligue1',ar:'هدف وأسيست',en:'Goal and Assist',event:'goalAssist',mult:2,ruleAr:'أي لاعب يجيب هدف ويعمل أسيست في نفس الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with a goal and an assist in the same match gets his points doubled (×2)'},
+ {date:'2027-03-22',comp:'cafcl',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
+ {date:'2027-03-29',comp:'cafcc',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
+ {date:'2027-04-05',comp:'epl',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
+ {date:'2027-04-12',comp:'laliga',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-04-19',comp:'seriea',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
+ {date:'2027-04-26',comp:'bundesliga',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
+ {date:'2027-05-03',comp:'ligue1',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
+ {date:'2027-05-10',comp:'cafcc',ar:'هاتريك المساهمات',en:'Contribution Hat-trick',event:'contrib3',mult:3,ruleAr:'أي لاعب يساهم في 3 أهداف أو أكتر (أهداف + أسيستات)، نقاطه تتضرب في 3',ruleEn:'Any player with 3+ goal contributions gets his points tripled (×3)'},
+ {date:'2027-05-17',comp:'epl',ar:'نجم الحسم',en:'Decider Star',event:'topRatingContrib',mult:3,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه ويساهم بهدف أو أسيست، نقاطه تتضرب في 3',ruleEn:'Any player with the top match rating and a goal or assist gets his points tripled (×3)'},
 ];
 function challengeDate(ds){const[a,b,c]=ds.split('-').map(Number);return new Date(a,b-1,c);}
 function currentChallenge(now){
@@ -1373,9 +1373,55 @@ function challengePickOk(cc,ch,picks){
 function challengeComplete(cc,ch,picks){
   return picks.length===CHALLENGE_SIZE&&challengePickOk(cc,ch,picks);
 }
+
+/* Event multiplier: a picked player who hits the week's event condition
+   gets his round points multiplied. Stats come from whatever the app
+   already has for the round: gwGoals/gwAssists (FPL + ESPN scoring
+   plays) and matchStats/chalStats event fields (substitute appearance,
+   crosses, header/outside-box goals, key passes, saves, clean sheet,
+   recoveries, dribbles, duels, shots, pass accuracy, rating rank,
+   penalty save) when the data source supplies them. */
+function challengeStats(p){
+  const st={...(p.matchStats||{}),...(p.chalStats||{})};
+  if(p.gwGoals!=null)st.goals=p.gwGoals;
+  if(p.gwAssists!=null)st.assists=p.gwAssists;
+  return st;
+}
+function challengeEventMet(ch,p){
+  if(!ch||!p)return false;
+  const st=challengeStats(p);
+  const g=st.goals||0,a=st.assists||0;
+  switch(ch.event){
+    case 'subGoal':return !!st.subOn&&(g>0||a>0);
+    case 'crosses3':return (st.crosses||0)>=3;
+    case 'outsideGoal':return (st.outsideGoals||0)>=1;
+    case 'headerGoal':return (st.headerGoals||0)>=1;
+    case 'csSaves5':return !!st.cleanSheet&&(st.saves||0)>=5;
+    case 'cs90':return !!st.cleanSheet&&(st.minutes||0)>=90;
+    case 'assists2':return a>=2;
+    case 'goals2':return g>=2;
+    case 'goalAssist':return g>=1&&a>=1;
+    case 'contrib3':return g+a>=3;
+    case 'topRating':return st.ratingRank===1;
+    case 'topRatingContrib':return st.ratingRank===1&&(g>0||a>0);
+    case 'recoveries6':return (st.recoveries||0)>=6;
+    case 'keyPasses5':return (st.keyPasses||0)>=5;
+    case 'dribbles3':return (st.dribbles||0)>=3;
+    case 'duels6':return (st.duelsWon||0)>=6;
+    case 'shots5':return (st.shots||0)>=5;
+    case 'penSave':return (st.penSave||0)>=1;
+    case 'pass90':return !!st.pass90&&(st.minutes||0)>=60;
+    case 'defGoal':return p.pos===2&&g>=1;
+    default:return false;
+  }
+}
+function challengePlayerPoints(cc,ch,p){
+  const base=gwPoints(cc,p);
+  return challengeEventMet(ch,p)?base*(ch.mult||2):base;
+}
 function challengesHtml(c,s){
   const ctx=challengeContext();const{ch,cc,picks,phase,next}=ctx;
-  const total=picks.reduce((a,id)=>a+(playerOf(cc,id)?.points||0),0);
+  const total=picks.reduce((a,id)=>{const p=playerOf(cc,id);return a+(p?challengePlayerPoints(cc,ch,p):0);},0);
   const done=challengeComplete(cc,ch,picks);
   const icons={epl:'🏴󐁧󐁢󐁥󐁮󐁧󐁿',laliga:'🇪🇸',seriea:'🇮🇹',bundesliga:'🇩🇪',ligue1:'🇫🇷',cafcl:'🌍',cafcc:'🏆'};
   const empty=Array.from({length:CHALLENGE_SIZE-picks.length},()=>`<div class="pcard empty"><span class="plus">+</span></div>`).join('');
@@ -1386,11 +1432,11 @@ function challengesHtml(c,s){
   return `<div class="panel blacklist"><h3>🏆 ${t().challenge}</h3>
   <div class="chalLeague">${icons[ch.comp]||'⚽'} ${t().chalLeague}: <b>${esc(challengeCompName(cc))}</b></div>
   <p class="chalTitle"><b>${esc(challengeTitle(ch))}</b></p>
-  <p class="note">📌 ${esc(challengeRuleText(ch))}</p>
+  <p class="chalRule">⚡ ${esc(challengeRuleText(ch))}</p>
   <p class="note">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
   <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${t().total}: <b>${total}</b></p>
   ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
-  <div class="chalRow">${picks.map(id=>{const p=playerOf(cc,id);return cardHtml(cc,p,{showPoints:true,onclick:phase==='ended'?'':`challengeTap('${id}')`});}).join('')}${empty}</div>
+  <div class="chalRow">${picks.map(id=>{const p=playerOf(cc,id);const met=challengeEventMet(ch,p);return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(cc,ch,p),badgeText:met?'×'+(ch.mult||2):'',onclick:phase==='ended'?'':`challengeTap('${id}')`});}).join('')}${empty}</div>
   ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
   ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — ${esc(challengeCompName(DATA.competitions.find(y=>y.id===next.comp)))}</p>`:''}
   ${phase==='ended'?'':`<input id="cq" placeholder="${t().search}" oninput="filterChallenge()"><div id="clist"></div>`}
