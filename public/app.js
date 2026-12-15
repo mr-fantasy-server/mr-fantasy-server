@@ -1429,11 +1429,21 @@ function challengesHtml(c,s){
     const xc=DATA.competitions.find(y=>y.id===x.comp);
     return `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeDateLabel(x.date)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>${esc(challengeCompName(xc))} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`;
   }).join('');
-  return `<div class="panel blacklist"><h3>🏆 ${t().challenge}</h3>
-  <div class="chalLeague">${icons[ch.comp]||'⚽'} ${t().chalLeague}: <b>${esc(challengeCompName(cc))}</b></div>
-  <p class="chalTitle"><b>${esc(challengeTitle(ch))}</b></p>
-  <p class="chalRule">⚡ ${esc(challengeRuleText(ch))}</p>
-  <p class="note">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
+  const ar=settings.lang==='ar';
+  const how=ar?`اختار 6 لاعبين من ${challengeCompName(cc)} بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}.`:`Pick 6 players from ${challengeCompName(cc)} with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}.`;
+  return `<div class="panel blacklist">
+  <div class="chalBanner">
+    <div class="chalBannerTop">🏆 ${ar?'تحدي الأسبوع ده':t().challenge}</div>
+    <div class="chalBannerName">⚡ ${esc(challengeTitle(ch))}</div>
+    <div class="chalChips">
+      <span class="chalChip">${icons[ch.comp]||'⚽'} ${esc(challengeCompName(cc))}</span>
+      <span class="chalChip">📅 ${challengeDateLabel(ch.date)}</span>
+      <span class="chalChip mult">×${ch.mult||2}</span>
+    </div>
+    <p class="chalBannerRule">${esc(challengeRuleText(ch))}</p>
+    <p class="chalBannerHow">${esc(how)}</p>
+    <p class="chalBannerNote">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
+  </div>
   <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${t().total}: <b>${total}</b></p>
   ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
   <div class="chalRow">${picks.map(id=>{const p=playerOf(cc,id);const met=challengeEventMet(ch,p);return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(cc,ch,p),badgeText:met?'×'+(ch.mult||2):'',onclick:phase==='ended'?'':`challengeTap('${id}')`});}).join('')}${empty}</div>
