@@ -156,6 +156,26 @@ window.pickAvatar=function(input){
   reader.onerror=()=>{toast('الصورة دي ما اتفتحتش، جرب صورة تانية');input.value='';};
   reader.readAsDataURL(file);
 };
+window.resetWithClaim=function(){
+  if(authBusy)return;
+  const email=($('#authEmail').value||'').trim().toLowerCase();
+  const claimCode=(($('#authClaimReset')||{}).value||'').trim();
+  const pw=($('#authPwClaim')||{}).value||'';
+  const fail=m=>{authError=m;render();const e1=$('#authEmail');if(e1)e1.value=email;};
+  if(!validEmail(email))return fail('اكتب إيميل حسابك صحيح');
+  if(!claimCode)return fail('اكتب كود استلام صفك في الكونفدرالية');
+  const prob=passwordProblem(pw);if(prob)return fail(prob);
+  authBusy=true;authError='';render();{const e1=$('#authEmail');if(e1)e1.value=email;}
+  apiFetch('/auth/reset-claim',{method:'POST',body:{email,claimCode,password:pw}})
+    .then(data=>{authBusy=false;authError='';authNotice='';
+      currentUser=(data.user&&data.user.email)||email;
+      currentProfile={name:(data.user&&data.user.name)||'',avatar:(data.user&&data.user.avatar)||'',claimedParticipant:(data.user&&data.user.claimedParticipant)||'',basePts:data.user&&data.user.basePts!=null?data.user.basePts:null};
+      saveProfileLocal();
+      localStorage.setItem(SESSION_KEY,JSON.stringify({email:currentUser,token:data.token,server:true,apiBase:apiBase(),at:Date.now()}));
+      claimLegacyData(currentUser);loadUserPrefs();pullSync();render();
+      toast('اتغير الباسورد ودخلت 👑');})
+    .catch(e=>{authBusy=false;fail('مش قادر أكمل: '+((e&&e.message)||e));});
+};
 window.submitAuth=function(ev){
   if(ev)ev.preventDefault();
   if(authBusy)return false;
@@ -494,6 +514,16 @@ function renderAuth(){
         <button type="button" class="pwEye" onclick="togglePw('authPw2',this)" aria-label="إظهار الباسورد">👁️</button></div>`:''}
       <button class="btn gold authGo" type="submit" ${authBusy?'disabled':''}>
         ${authBusy?'ثواني…':(forgot?'ابعت الكود على الجيميل 📧':reset?'غيّر الباسورد وادخل ⚽':reg?'إنشاء الحساب ودخول ⚽':'دخول ⚽')}</button>
+      ${forgot?`<div class="accountBox" style="display:block">
+        <div>👑 لو انت من الـ18 مشاركًا في الكونفدرالية، تقدر تعيّن باسورد جديد بكود استلام صفك من غير إيميل.</div>
+        <label>كود استلام صفك في الكونفدرالية</label>
+        <input id="authClaimReset" type="text" autocomplete="off" placeholder="MRF-XXXX-XXXX-XXXX-XXXX" dir="ltr">
+        <label>الباسورد الجديد</label>
+        <div class="pwWrap"><input id="authPwClaim" type="password" autocomplete="new-password"
+          placeholder="8 حروف على الأقل، حروف وأرقام" dir="ltr">
+          <button type="button" class="pwEye" onclick="togglePw('authPwClaim',this)" aria-label="إظهار الباسورد">👁️</button></div>
+        <button type="button" class="btn gold authGo" ${authBusy?'disabled':''} onclick="resetWithClaim()">غيّر الباسورد بكود الاستلام ⚽</button>
+      </div>`:''}
       ${!forgot&&!reset?`<button type="button" class="forgotLink" onclick="setAuthMode('forgot')">نسيت الرقم السري؟</button>`
         :`<button type="button" class="forgotLink" onclick="setAuthMode('login')">رجوع لتسجيل الدخول</button>`}
       <p class="note authNote">${hasAccounts?'':'أول مرة هنا؟ اعمل حساب جديد بالإيميل والباسورد. '}
