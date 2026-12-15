@@ -2,11 +2,11 @@
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const L={
- ar:{choose:'اختار القسم',chooseSub:'كل قسم منفصل بلاعيبته وفريقه فقط',points:'نقاطي',team:'فريقي',transfers:'ترانسفير',challenges:'التحديات',leagues:'الدوريات',fixtures:'الماتشات',table:'الترتيب',settings:'الإعدادات',change:'تغيير القسم',bank:'في البنك',free:'تبديلات مجانية',cost:'التكلفة',gw:'الجولة',total:'مجموع النقاط',bench:'الدكة',captain:'كابتن',vice:'نائب الكابتن',sell:'بيع',profile:'بروفايل اللاعب',buy:'شراء',restore:'استرجاع اللاعب',confirm:'تأكيد التبديلات',reset:'إلغاء التغييرات',auto:'اختيار تلقائي',search:'ابحث بالاسم أو الفريق',allTeams:'كل الفرق',maxPrice:'أقصى سعر',sortPoints:'الأعلى نقاطًا',sortPrice:'السعر',language:'اللغة',theme:'المظهر',sunny:'مشمس',dark:'مظلم',refresh:'تحديث البيانات',resetData:'تصفير بيانات القسم',createLeague:'إنشاء دوري',createH2H:'إنشاء دوري واحد ضد واحد',joinLeague:'الانضمام إلى دوري',leagueName:'اسم الدوري',yourName:'اسمك',code:'كود الدوري',create:'إنشاء',join:'انضمام',addMember:'إضافة صديق (نقاط يدوية)',memberName:'اسم الصديق',memberPts:'نقاطه',add:'إضافة',challenge:'تحدي الأسبوع',pick5:'اختار 5 لاعبين — ميزانية مفتوحة',save:'حفظ',swap:'تبديل مع الدكة',makeCap:'تعيين كابتن',makeVice:'تعيين نائب كابتن',close:'إغلاق',buyPrice:'سعر الشراء',curPrice:'السعر الحالي',sellPrice:'سعر البيع',pointsLbl:'النقاط',goals:'أهداف',assists:'صناعة',apps:'مشاركات',last5:'آخر 5 جولات',upcoming:'الماتشات القادمة',live:'مباشر',noLive:'لا توجد مباريات مباشرة الآن',estimated:'النقاط والأسعار في هذا القسم تقديرية من إحصائيات ESPN، لأن البطولة ليس لها فانتازي رسمي بنفس نظام الإنجليزي.',localLeagues:'حسابك وتشكيلتك ونقطك بتتزامن مع كل اللي في الدوري على طول.',updated:'آخر تحديث',refreshing:'جارٍ التحديث…',refreshOk:'تم تحديث البيانات',refreshFail:'تعذر التحديث، نعرض النسخة المحفوظة',pos:['','حارس','مدافع','وسط','مهاجم'],freeHit:'فري هيت',wildcard:'وايلد كارد',triple:'تريبل كابتن',benchBoost:'بينش بوست',used:'استُخدمت',active:'مفعّلة',played:'لعب',won:'فاز',drawn:'تعادل',lost:'خسر',gf:'له',ga:'عليه',gd:'الفرق',pts:'نقطة'},
- en:{choose:'Choose a competition',chooseSub:'Each section is separate with only its players and team',points:'My Points',team:'My Team',transfers:'Transfers',challenges:'Challenges',leagues:'Leagues',fixtures:'Fixtures',table:'Table',settings:'Settings',change:'Change section',bank:'Bank',free:'Free transfers',cost:'Cost',gw:'Gameweek',total:'Total points',bench:'Bench',captain:'Captain',vice:'Vice-captain',sell:'Sell',profile:'Player profile',buy:'Buy',restore:'Restore player',confirm:'Confirm transfers',reset:'Reset changes',auto:'Auto pick',search:'Search name or team',allTeams:'All teams',maxPrice:'Max price',sortPoints:'Most points',sortPrice:'Price',language:'Language',theme:'Appearance',sunny:'Sunny',dark:'Dark',refresh:'Refresh data',resetData:'Reset section data',createLeague:'Create league',createH2H:'Create head-to-head league',joinLeague:'Join a league',leagueName:'League name',yourName:'Your name',code:'League code',create:'Create',join:'Join',addMember:'Add friend (manual points)',memberName:'Friend name',memberPts:'Their points',add:'Add',challenge:'Weekly challenge',pick5:'Pick 5 players — unlimited budget',save:'Save',swap:'Swap with bench',makeCap:'Make captain',makeVice:'Make vice-captain',close:'Close',buyPrice:'Purchase price',curPrice:'Current price',sellPrice:'Selling price',pointsLbl:'Points',goals:'Goals',assists:'Assists',apps:'Appearances',last5:'Last 5 gameweeks',upcoming:'Upcoming fixtures',live:'LIVE',noLive:'No live matches now',estimated:'Points and prices in this section are estimated from ESPN stats, as this competition has no official fantasy game like the Premier League.',localLeagues:'Your account, squad and points sync live with everyone in the league.',updated:'Last updated',refreshing:'Refreshing…',refreshOk:'Data updated',refreshFail:'Refresh failed, showing saved data',pos:['','Goalkeeper','Defender','Midfielder','Forward'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Used',active:'Active',played:'P',won:'W',drawn:'D',lost:'L',gf:'GF',ga:'GA',gd:'GD',pts:'Pts'},
- de:{choose:'Wettbewerb wählen',chooseSub:'Jeder Bereich ist getrennt',points:'Meine Punkte',team:'Mein Team',transfers:'Transfers',challenges:'Challenges',leagues:'Ligen',fixtures:'Spiele',table:'Tabelle',settings:'Einstellungen',change:'Bereich wechseln',bank:'Bank',free:'Freie Transfers',cost:'Kosten',gw:'Spieltag',total:'Gesamtpunkte',bench:'Bank',captain:'Kapitän',vice:'Vizekapitän',sell:'Verkaufen',profile:'Spielerprofil',buy:'Kaufen',restore:'Spieler zurückholen',confirm:'Transfers bestätigen',reset:'Änderungen zurücksetzen',auto:'Automatisch wählen',search:'Name oder Team suchen',allTeams:'Alle Teams',maxPrice:'Max. Preis',sortPoints:'Meiste Punkte',sortPrice:'Preis',language:'Sprache',theme:'Darstellung',sunny:'Hell',dark:'Dunkel',refresh:'Daten aktualisieren',resetData:'Bereich zurücksetzen',createLeague:'Liga erstellen',createH2H:'Head-to-Head-Liga erstellen',joinLeague:'Liga beitreten',leagueName:'Liganame',yourName:'Dein Name',code:'Ligacode',create:'Erstellen',join:'Beitreten',addMember:'Freund hinzufügen',memberName:'Name',memberPts:'Punkte',add:'Hinzufügen',challenge:'Wochen-Challenge',pick5:'5 Spieler wählen — unbegrenztes Budget',save:'Speichern',swap:'Mit Bank tauschen',makeCap:'Kapitän machen',makeVice:'Vizekapitän machen',close:'Schließen',buyPrice:'Kaufpreis',curPrice:'Aktueller Preis',sellPrice:'Verkaufspreis',pointsLbl:'Punkte',goals:'Tore',assists:'Vorlagen',apps:'Einsätze',last5:'Letzte 5 Spieltage',upcoming:'Kommende Spiele',live:'LIVE',noLive:'Keine Live-Spiele',estimated:'Punkte und Preise sind aus ESPN-Statistiken geschätzt.',localLeagues:'Konto, Team und Punkte werden live mit allen in der Liga synchronisiert.',updated:'Aktualisiert',refreshing:'Aktualisieren…',refreshOk:'Daten aktualisiert',refreshFail:'Aktualisierung fehlgeschlagen',pos:['','Torwart','Abwehr','Mittelfeld','Sturm'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Benutzt',active:'Aktiv',played:'Sp',won:'S',drawn:'U',lost:'N',gf:'Tore',ga:'Gegentore',gd:'Diff',pts:'Pkt'},
- es:{choose:'Elige competición',chooseSub:'Cada sección es independiente',points:'Mis puntos',team:'Mi equipo',transfers:'Fichajes',challenges:'Desafíos',leagues:'Ligas',fixtures:'Partidos',table:'Clasificación',settings:'Ajustes',change:'Cambiar sección',bank:'Banco',free:'Fichajes gratis',cost:'Coste',gw:'Jornada',total:'Puntos totales',bench:'Banquillo',captain:'Capitán',vice:'Vicecapitán',sell:'Vender',profile:'Perfil',buy:'Comprar',restore:'Recuperar jugador',confirm:'Confirmar fichajes',reset:'Deshacer cambios',auto:'Elección automática',search:'Buscar nombre o equipo',allTeams:'Todos los equipos',maxPrice:'Precio máximo',sortPoints:'Más puntos',sortPrice:'Precio',language:'Idioma',theme:'Apariencia',sunny:'Claro',dark:'Oscuro',refresh:'Actualizar datos',resetData:'Restablecer sección',createLeague:'Crear liga',createH2H:'Crear liga uno contra uno',joinLeague:'Unirse a una liga',leagueName:'Nombre de la liga',yourName:'Tu nombre',code:'Código',create:'Crear',join:'Unirse',addMember:'Añadir amigo',memberName:'Nombre',memberPts:'Puntos',add:'Añadir',challenge:'Desafío semanal',pick5:'Elige 5 jugadores — presupuesto ilimitado',save:'Guardar',swap:'Cambiar con banquillo',makeCap:'Hacer capitán',makeVice:'Hacer vicecapitán',close:'Cerrar',buyPrice:'Precio de compra',curPrice:'Precio actual',sellPrice:'Precio de venta',pointsLbl:'Puntos',goals:'Goles',assists:'Asistencias',apps:'Partidos',last5:'Últimas 5 jornadas',upcoming:'Próximos partidos',live:'EN VIVO',noLive:'Sin partidos en vivo',estimated:'Puntos y precios estimados desde estadísticas de ESPN.',localLeagues:'Tu cuenta, equipo y puntos se sincronizan en vivo con toda la liga.',updated:'Actualizado',refreshing:'Actualizando…',refreshOk:'Datos actualizados',refreshFail:'No se pudo actualizar',pos:['','Portero','Defensa','Centrocampista','Delantero'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitán',benchBoost:'Bench Boost',used:'Usado',active:'Activo',played:'PJ',won:'G',drawn:'E',lost:'P',gf:'GF',ga:'GC',gd:'DG',pts:'Pts'},
- fr:{choose:'Choisissez une compétition',chooseSub:'Chaque section est séparée',points:'Mes points',team:'Mon équipe',transfers:'Transferts',challenges:'Défis',leagues:'Ligues',fixtures:'Matchs',table:'Classement',settings:'Réglages',change:'Changer de section',bank:'Banque',free:'Transferts gratuits',cost:'Coût',gw:'Journée',total:'Points totaux',bench:'Banc',captain:'Capitaine',vice:'Vice-capitaine',sell:'Vendre',profile:'Profil du joueur',buy:'Acheter',restore:'Restaurer le joueur',confirm:'Confirmer les transferts',reset:'Annuler les changements',auto:'Choix automatique',search:'Rechercher nom ou équipe',allTeams:'Toutes les équipes',maxPrice:'Prix max',sortPoints:'Plus de points',sortPrice:'Prix',language:'Langue',theme:'Apparence',sunny:'Clair',dark:'Sombre',refresh:'Actualiser les données',resetData:'Réinitialiser la section',createLeague:'Créer une ligue',createH2H:'Créer une ligue face-à-face',joinLeague:'Rejoindre une ligue',leagueName:'Nom de la ligue',yourName:'Votre nom',code:'Code de la ligue',create:'Créer',join:'Rejoindre',addMember:'Ajouter un ami',memberName:'Nom',memberPts:'Points',add:'Ajouter',challenge:'Défi hebdomadaire',pick5:'Choisissez 5 joueurs — budget illimité',save:'Enregistrer',swap:'Échanger avec le banc',makeCap:'Nommer capitaine',makeVice:'Nommer vice-capitaine',close:'Fermer',buyPrice:'Prix d’achat',curPrice:'Prix actuel',sellPrice:'Prix de vente',pointsLbl:'Points',goals:'Buts',assists:'Passes décisives',apps:'Matchs',last5:'5 dernières journées',upcoming:'Prochains matchs',live:'EN DIRECT',noLive:'Aucun match en direct',estimated:'Points et prix estimés à partir des statistiques ESPN.',localLeagues:'Votre compte, équipe et points se synchronisent en direct avec toute la ligue.',updated:'Mis à jour',refreshing:'Actualisation…',refreshOk:'Données actualisées',refreshFail:'Échec de l’actualisation',pos:['','Gardien','Défenseur','Milieu','Attaquant'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitaine',benchBoost:'Bench Boost',used:'Utilisé',active:'Actif',played:'J',won:'G',drawn:'N',lost:'P',gf:'BP',ga:'BC',gd:'Diff',pts:'Pts'}
+ ar:{choose:'اختار القسم',chooseSub:'كل قسم منفصل بلاعيبته وفريقه فقط',points:'نقاطي',team:'فريقي',transfers:'ترانسفير',challenges:'التحديات',leagues:'الدوريات',fixtures:'الماتشات',table:'الترتيب',settings:'الإعدادات',change:'تغيير القسم',bank:'في البنك',free:'تبديلات مجانية',cost:'التكلفة',gw:'الجولة',total:'مجموع النقاط',bench:'الدكة',captain:'كابتن',vice:'نائب الكابتن',sell:'بيع',profile:'بروفايل اللاعب',buy:'شراء',restore:'استرجاع اللاعب',confirm:'تأكيد التبديلات',reset:'إلغاء التغييرات',auto:'اختيار تلقائي',search:'ابحث بالاسم أو الفريق',allTeams:'كل الفرق',maxPrice:'أقصى سعر',sortPoints:'الأعلى نقاطًا',sortPrice:'السعر',language:'اللغة',theme:'المظهر',sunny:'مشمس',dark:'مظلم',refresh:'تحديث البيانات',resetData:'تصفير بيانات القسم',createLeague:'إنشاء دوري',createH2H:'إنشاء دوري واحد ضد واحد',joinLeague:'الانضمام إلى دوري',leagueName:'اسم الدوري',yourName:'اسمك',code:'كود الدوري',create:'إنشاء',join:'انضمام',addMember:'إضافة صديق (نقاط يدوية)',memberName:'اسم الصديق',memberPts:'نقاطه',add:'إضافة',challenge:'تحدي الأسبوع',pick6:'اختار 6 لاعبين — ميزانية مفتوحة',chalLeague:'دوري التحدي',chalAuto:'التحدي بيتحط من عندنا وبيتغير كل أسبوع',chalDone:'فريق التحدي اكتمل ✅',chalRemove:'دوس على أي لاعب عشان تشيله',chalNext:'التحدي الجاي',chalStarts:'يبدأ',chalSchedule:'لستة التحديات لآخر الموسم',chalEnded:'تحديات الموسم خلصت',save:'حفظ',swap:'تبديل مع الدكة',makeCap:'تعيين كابتن',makeVice:'تعيين نائب كابتن',close:'إغلاق',buyPrice:'سعر الشراء',curPrice:'السعر الحالي',sellPrice:'سعر البيع',pointsLbl:'النقاط',goals:'أهداف',assists:'صناعة',apps:'مشاركات',last5:'آخر 5 جولات',upcoming:'الماتشات القادمة',live:'مباشر',noLive:'لا توجد مباريات مباشرة الآن',estimated:'النقاط والأسعار في هذا القسم تقديرية من إحصائيات ESPN، لأن البطولة ليس لها فانتازي رسمي بنفس نظام الإنجليزي.',localLeagues:'حسابك وتشكيلتك ونقطك بتتزامن مع كل اللي في الدوري على طول.',updated:'آخر تحديث',refreshing:'جارٍ التحديث…',refreshOk:'تم تحديث البيانات',refreshFail:'تعذر التحديث، نعرض النسخة المحفوظة',pos:['','حارس','مدافع','وسط','مهاجم'],freeHit:'فري هيت',wildcard:'وايلد كارد',triple:'تريبل كابتن',benchBoost:'بينش بوست',used:'استُخدمت',active:'مفعّلة',played:'لعب',won:'فاز',drawn:'تعادل',lost:'خسر',gf:'له',ga:'عليه',gd:'الفرق',pts:'نقطة'},
+ en:{choose:'Choose a competition',chooseSub:'Each section is separate with only its players and team',points:'My Points',team:'My Team',transfers:'Transfers',challenges:'Challenges',leagues:'Leagues',fixtures:'Fixtures',table:'Table',settings:'Settings',change:'Change section',bank:'Bank',free:'Free transfers',cost:'Cost',gw:'Gameweek',total:'Total points',bench:'Bench',captain:'Captain',vice:'Vice-captain',sell:'Sell',profile:'Player profile',buy:'Buy',restore:'Restore player',confirm:'Confirm transfers',reset:'Reset changes',auto:'Auto pick',search:'Search name or team',allTeams:'All teams',maxPrice:'Max price',sortPoints:'Most points',sortPrice:'Price',language:'Language',theme:'Appearance',sunny:'Sunny',dark:'Dark',refresh:'Refresh data',resetData:'Reset section data',createLeague:'Create league',createH2H:'Create head-to-head league',joinLeague:'Join a league',leagueName:'League name',yourName:'Your name',code:'League code',create:'Create',join:'Join',addMember:'Add friend (manual points)',memberName:'Friend name',memberPts:'Their points',add:'Add',challenge:'Weekly challenge',pick6:'Pick 6 players — unlimited budget',chalLeague:'Challenge league',chalAuto:'We set the challenge and it changes every week',chalDone:'Challenge team complete ✅',chalRemove:'Tap a player to remove him',chalNext:'Next challenge',chalStarts:'starts',chalSchedule:'Challenges until the end of the season',chalEnded:'Season challenges are over',save:'Save',swap:'Swap with bench',makeCap:'Make captain',makeVice:'Make vice-captain',close:'Close',buyPrice:'Purchase price',curPrice:'Current price',sellPrice:'Selling price',pointsLbl:'Points',goals:'Goals',assists:'Assists',apps:'Appearances',last5:'Last 5 gameweeks',upcoming:'Upcoming fixtures',live:'LIVE',noLive:'No live matches now',estimated:'Points and prices in this section are estimated from ESPN stats, as this competition has no official fantasy game like the Premier League.',localLeagues:'Your account, squad and points sync live with everyone in the league.',updated:'Last updated',refreshing:'Refreshing…',refreshOk:'Data updated',refreshFail:'Refresh failed, showing saved data',pos:['','Goalkeeper','Defender','Midfielder','Forward'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Used',active:'Active',played:'P',won:'W',drawn:'D',lost:'L',gf:'GF',ga:'GA',gd:'GD',pts:'Pts'},
+ de:{choose:'Wettbewerb wählen',chooseSub:'Jeder Bereich ist getrennt',points:'Meine Punkte',team:'Mein Team',transfers:'Transfers',challenges:'Challenges',leagues:'Ligen',fixtures:'Spiele',table:'Tabelle',settings:'Einstellungen',change:'Bereich wechseln',bank:'Bank',free:'Freie Transfers',cost:'Kosten',gw:'Spieltag',total:'Gesamtpunkte',bench:'Bank',captain:'Kapitän',vice:'Vizekapitän',sell:'Verkaufen',profile:'Spielerprofil',buy:'Kaufen',restore:'Spieler zurückholen',confirm:'Transfers bestätigen',reset:'Änderungen zurücksetzen',auto:'Automatisch wählen',search:'Name oder Team suchen',allTeams:'Alle Teams',maxPrice:'Max. Preis',sortPoints:'Meiste Punkte',sortPrice:'Preis',language:'Sprache',theme:'Darstellung',sunny:'Hell',dark:'Dunkel',refresh:'Daten aktualisieren',resetData:'Bereich zurücksetzen',createLeague:'Liga erstellen',createH2H:'Head-to-Head-Liga erstellen',joinLeague:'Liga beitreten',leagueName:'Liganame',yourName:'Dein Name',code:'Ligacode',create:'Erstellen',join:'Beitreten',addMember:'Freund hinzufügen',memberName:'Name',memberPts:'Punkte',add:'Hinzufügen',challenge:'Wochen-Challenge',pick6:'6 Spieler wählen — unbegrenztes Budget',chalLeague:'Challenge-Liga',chalAuto:'Wir setzen die Challenge, sie wechselt jede Woche',chalDone:'Challenge-Team komplett ✅',chalRemove:'Spieler antippen zum Entfernen',chalNext:'Nächste Challenge',chalStarts:'beginnt',chalSchedule:'Challenges bis Saisonende',chalEnded:'Saison-Challenges vorbei',save:'Speichern',swap:'Mit Bank tauschen',makeCap:'Kapitän machen',makeVice:'Vizekapitän machen',close:'Schließen',buyPrice:'Kaufpreis',curPrice:'Aktueller Preis',sellPrice:'Verkaufspreis',pointsLbl:'Punkte',goals:'Tore',assists:'Vorlagen',apps:'Einsätze',last5:'Letzte 5 Spieltage',upcoming:'Kommende Spiele',live:'LIVE',noLive:'Keine Live-Spiele',estimated:'Punkte und Preise sind aus ESPN-Statistiken geschätzt.',localLeagues:'Konto, Team und Punkte werden live mit allen in der Liga synchronisiert.',updated:'Aktualisiert',refreshing:'Aktualisieren…',refreshOk:'Daten aktualisiert',refreshFail:'Aktualisierung fehlgeschlagen',pos:['','Torwart','Abwehr','Mittelfeld','Sturm'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Benutzt',active:'Aktiv',played:'Sp',won:'S',drawn:'U',lost:'N',gf:'Tore',ga:'Gegentore',gd:'Diff',pts:'Pkt'},
+ es:{choose:'Elige competición',chooseSub:'Cada sección es independiente',points:'Mis puntos',team:'Mi equipo',transfers:'Fichajes',challenges:'Desafíos',leagues:'Ligas',fixtures:'Partidos',table:'Clasificación',settings:'Ajustes',change:'Cambiar sección',bank:'Banco',free:'Fichajes gratis',cost:'Coste',gw:'Jornada',total:'Puntos totales',bench:'Banquillo',captain:'Capitán',vice:'Vicecapitán',sell:'Vender',profile:'Perfil',buy:'Comprar',restore:'Recuperar jugador',confirm:'Confirmar fichajes',reset:'Deshacer cambios',auto:'Elección automática',search:'Buscar nombre o equipo',allTeams:'Todos los equipos',maxPrice:'Precio máximo',sortPoints:'Más puntos',sortPrice:'Precio',language:'Idioma',theme:'Apariencia',sunny:'Claro',dark:'Oscuro',refresh:'Actualizar datos',resetData:'Restablecer sección',createLeague:'Crear liga',createH2H:'Crear liga uno contra uno',joinLeague:'Unirse a una liga',leagueName:'Nombre de la liga',yourName:'Tu nombre',code:'Código',create:'Crear',join:'Unirse',addMember:'Añadir amigo',memberName:'Nombre',memberPts:'Puntos',add:'Añadir',challenge:'Desafío semanal',pick6:'Elige 6 jugadores — presupuesto ilimitado',chalLeague:'Liga del desafío',chalAuto:'Ponemos el desafío y cambia cada semana',chalDone:'Equipo del desafío completo ✅',chalRemove:'Toca un jugador para quitarlo',chalNext:'Próximo desafío',chalStarts:'empieza',chalSchedule:'Desafíos hasta fin de temporada',chalEnded:'Desafíos de la temporada terminados',save:'Guardar',swap:'Cambiar con banquillo',makeCap:'Hacer capitán',makeVice:'Hacer vicecapitán',close:'Cerrar',buyPrice:'Precio de compra',curPrice:'Precio actual',sellPrice:'Precio de venta',pointsLbl:'Puntos',goals:'Goles',assists:'Asistencias',apps:'Partidos',last5:'Últimas 5 jornadas',upcoming:'Próximos partidos',live:'EN VIVO',noLive:'Sin partidos en vivo',estimated:'Puntos y precios estimados desde estadísticas de ESPN.',localLeagues:'Tu cuenta, equipo y puntos se sincronizan en vivo con toda la liga.',updated:'Actualizado',refreshing:'Actualizando…',refreshOk:'Datos actualizados',refreshFail:'No se pudo actualizar',pos:['','Portero','Defensa','Centrocampista','Delantero'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitán',benchBoost:'Bench Boost',used:'Usado',active:'Activo',played:'PJ',won:'G',drawn:'E',lost:'P',gf:'GF',ga:'GC',gd:'DG',pts:'Pts'},
+ fr:{choose:'Choisissez une compétition',chooseSub:'Chaque section est séparée',points:'Mes points',team:'Mon équipe',transfers:'Transferts',challenges:'Défis',leagues:'Ligues',fixtures:'Matchs',table:'Classement',settings:'Réglages',change:'Changer de section',bank:'Banque',free:'Transferts gratuits',cost:'Coût',gw:'Journée',total:'Points totaux',bench:'Banc',captain:'Capitaine',vice:'Vice-capitaine',sell:'Vendre',profile:'Profil du joueur',buy:'Acheter',restore:'Restaurer le joueur',confirm:'Confirmer les transferts',reset:'Annuler les changements',auto:'Choix automatique',search:'Rechercher nom ou équipe',allTeams:'Toutes les équipes',maxPrice:'Prix max',sortPoints:'Plus de points',sortPrice:'Prix',language:'Langue',theme:'Apparence',sunny:'Clair',dark:'Sombre',refresh:'Actualiser les données',resetData:'Réinitialiser la section',createLeague:'Créer une ligue',createH2H:'Créer une ligue face-à-face',joinLeague:'Rejoindre une ligue',leagueName:'Nom de la ligue',yourName:'Votre nom',code:'Code de la ligue',create:'Créer',join:'Rejoindre',addMember:'Ajouter un ami',memberName:'Nom',memberPts:'Points',add:'Ajouter',challenge:'Défi hebdomadaire',pick6:'Choisissez 6 joueurs — budget illimité',chalLeague:'Ligue du défi',chalAuto:'Nous fixons le défi, il change chaque semaine',chalDone:'Équipe du défi complète ✅',chalRemove:'Touchez un joueur pour le retirer',chalNext:'Prochain défi',chalStarts:'commence',chalSchedule:'Défis jusqu’à la fin de la saison',chalEnded:'Défis de la saison terminés',save:'Enregistrer',swap:'Échanger avec le banc',makeCap:'Nommer capitaine',makeVice:'Nommer vice-capitaine',close:'Fermer',buyPrice:'Prix d’achat',curPrice:'Prix actuel',sellPrice:'Prix de vente',pointsLbl:'Points',goals:'Buts',assists:'Passes décisives',apps:'Matchs',last5:'5 dernières journées',upcoming:'Prochains matchs',live:'EN DIRECT',noLive:'Aucun match en direct',estimated:'Points et prix estimés à partir des statistiques ESPN.',localLeagues:'Votre compte, équipe et points se synchronisent en direct avec toute la ligue.',updated:'Mis à jour',refreshing:'Actualisation…',refreshOk:'Données actualisées',refreshFail:'Échec de l’actualisation',pos:['','Gardien','Défenseur','Milieu','Attaquant'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitaine',benchBoost:'Bench Boost',used:'Utilisé',active:'Actif',played:'J',won:'G',drawn:'N',lost:'P',gf:'BP',ga:'BC',gd:'Diff',pts:'Pts'}
 };
 let DATA=window.DATA;
 let settings={lang:'ar',theme:'dark'};
@@ -17,9 +17,9 @@ const comp=()=>DATA.competitions.find(c=>c.id===compId);
 const teamOf=(c,id)=>c.teams.find(x=>x.id===id)||{name:'?',short:'?',logo:''};
 const playerOf=(c,id)=>c.players.find(p=>p.id===id);
 function saveSettings(){if(currentUser)localStorage.setItem(userPrefix()+'mf-settings',JSON.stringify(settings));document.documentElement.lang=settings.lang;document.documentElement.dir=settings.lang==='ar'?'rtl':'ltr';document.body.classList.toggle('light',settings.theme==='sunny');}
-function stateKey(){return userPrefix()+'mf-state-'+compId;}
-function loadState(){try{return JSON.parse(localStorage.getItem(stateKey()));}catch(e){return null;}}
-function saveState(s){localStorage.setItem(stateKey(),JSON.stringify(s));queueStateSync(compId,s);}
+function stateKey(cid){return userPrefix()+'mf-state-'+(cid||compId);}
+function loadState(cid){try{return JSON.parse(localStorage.getItem(stateKey(cid)));}catch(e){return null;}}
+function saveState(s,cid){localStorage.setItem(stateKey(cid),JSON.stringify(s));queueStateSync(cid||compId,s);}
 function sellPrice(buy,cur){if(compId==='cafcc')return round1(cur);if(cur<=buy)return round1(cur);return round1(buy+Math.floor((cur-buy)*10/2)/10);}
 function round1(x){return Math.round(x*10)/10;}
 function fmt(x){return compId==='cafcc'?Number(x).toFixed(1)+' نقطة':'£'+Number(x).toFixed(1)+'m';}
@@ -683,7 +683,7 @@ function emptyState(c){
   return {squad:[],xi:[],bench:[],captain:null,vice:null,buy:{},bank:100,
     free:c.id==='cafcc'?3:1,hits:0,cafcc:c.id==='cafcc'?cafccDefaults():undefined,
     chips:{tc:{used:false,active:false},bp:{used:false,active:false},fh:{used:false,active:false},wc:{used:false,active:false}},
-    challenge:{week:'',picks:[]},leagues:[]};
+    challenge:{week:'',comp:'',picks:[]},leagues:[]};
 }
 function isComplete(c,s){
   return !!(s&&s.squad&&s.squad.length===15&&s.xi&&s.xi.length===11&&s.bench&&s.bench.length===4&&
@@ -718,15 +718,15 @@ function sanitizeState(c,s){
   out.free=(typeof s.free==='number')?s.free:base.free;
   out.hits=s.hits||0;
   out.chips=s.chips||base.chips;
-  out.challenge=s.challenge||base.challenge;
+  out.challenge=(s.challenge&&typeof s.challenge==='object')?{week:String(s.challenge.week||''),comp:String(s.challenge.comp||''),picks:(Array.isArray(s.challenge.picks)?s.challenge.picks.filter(x=>typeof x==='string').slice(0,6):[])}:base.challenge;
   out.leagues=Array.isArray(s.leagues)?s.leagues:[];
   if(isCafcc(c))out.cafcc=s.cafcc||base.cafcc;
   return out;
 }
 function getState(c){
-  const raw=loadState();
+  const raw=loadState(c.id);
   const s=sanitizeState(c,raw);
-  if(JSON.stringify(s)!==JSON.stringify(raw))saveState(s);
+  if(JSON.stringify(s)!==JSON.stringify(raw))saveState(s,c.id);
   if(isCafcc(c)){ensureCafcc(s);applyUserData(c);}
   return s;
 }
@@ -756,21 +756,21 @@ function gwPoints(c,p){
 function photoHtml(c,p,ctx){
   const small=ctx==='list';
   /* Confederation Cup: club shirt only, no player faces anywhere */
-  if(isCafcc(c))return shirtHtml(p.team,small);
+  if(isCafcc(c))return shirtHtml(p.team,small,c.id);
   if(p.photo){
-    const img=`<img class="ph" src="${esc(p.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=shirtHtml('${p.team}',${small?'true':'false'})">`;
+    const img=`<img class="ph" src="${esc(p.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=shirtHtml('${p.team}',${small?'true':'false'},'${c.id}')">`;
     return small?`<span class="thumb">${img}</span>`:img;
   }
-  return shirtHtml(p.team,small);
+  return shirtHtml(p.team,small,c.id);
 }
-window.shirtHtml=function(teamId,small){
-  const c=comp();const tm=c?teamOf(c,teamId):{logo:'',jersey:''};
+window.shirtHtml=function(teamId,small,cid){
+  const c=DATA.competitions.find(x=>x.id===cid)||comp();const tm=c?teamOf(c,teamId):{logo:'',jersey:''};
   const cls=small?'shirtSm':'shirt';
-  if(tm.jersey)return `<div class="${cls}"><img class="jersey" src="${esc(tm.jersey)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=crestHtml('${teamId}',${small?'true':'false'})"></div>`;
-  return crestHtml(teamId,small);
+  if(tm.jersey)return `<div class="${cls}"><img class="jersey" src="${esc(tm.jersey)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=crestHtml('${teamId}',${small?'true':'false'},'${c?c.id:''}')"></div>`;
+  return crestHtml(teamId,small,c?c.id:'');
 };
-window.crestHtml=function(teamId,small){
-  const c=comp();const tm=c?teamOf(c,teamId):{logo:'',short:'?'};
+window.crestHtml=function(teamId,small,cid){
+  const c=DATA.competitions.find(x=>x.id===cid)||comp();const tm=c?teamOf(c,teamId):{logo:'',short:'?'};
   const cls=small?'shirtSm':'shirt';
   const col=(tm.color&&tm.color!=='#000000')?tm.color:'#14532d';
   const col2=tm.color2||'#f2c94c';
@@ -981,6 +981,7 @@ function render(){
   }
   $('#app').innerHTML=headerHtml()+'<main>'+body+'</main>'+navHtml();
   if(tab==='team')attachDrag(c,s);
+  if(tab==='challenges')filterChallenge();
 }
 /* ---------- player tap / profile ---------- */
 window.playerTap=function(id,mode){
@@ -1286,47 +1287,146 @@ window.confirmTransfers=function(){
   saveState(s);transferWork=null;render();
   toast(building?'👕 فريقك اكتمل! اختار الكابتن ونائبه من «فريقي»':t().confirm+(cost?' · -'+cost:''));
 };
-/* ---------- challenges ---------- */
-const CHALLENGES=[
- {ar:'مساهمات اللاعب البديل ×3',en:'Substitute contributions ×3',de:'Ersatzspieler-Beiträge ×3',es:'Contribuciones del suplente ×3',fr:'Contributions du remplaçant ×3'},
- {ar:'أهداف المدافعين ×2',en:'Defender goals ×2',de:'Abwehrtore ×2',es:'Goles de defensas ×2',fr:'Buts des défenseurs ×2'},
- {ar:'صناعة لاعبي الوسط ×2',en:'Midfielder assists ×2',de:'Mittelfeld-Vorlagen ×2',es:'Asistencias de centrocampistas ×2',fr:'Passes des milieux ×2'},
- {ar:'نقاط الكابتن ×3',en:'Captain points ×3',de:'Kapitänspunkte ×3',es:'Puntos del capitán ×3',fr:'Points du capitaine ×3'},
+/* ---------- challenges ----------
+   Muse sets the challenge: an approved weekly schedule until the end of
+   the season. Each challenge names its league and its condition; the
+   user adds 6 players from that league, unlimited budget unless the
+   condition restricts positions/teams. Picks are stored in the
+   challenge league's own state (keyed by the challenge start date), so
+   the same weekly challenge is seen from every section and syncs with
+   that league. */
+const CHALLENGE_SIZE=6;
+const CHALLENGE_SCHEDULE=[
+ {date:'2026-12-21',comp:'cafcc',ar:'ملوك أفريقيا',en:'Kings of Africa',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
+ {date:'2026-12-28',comp:'epl',ar:'نجوم البوكسينج داي',en:'Boxing Day Stars',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
+ {date:'2027-01-04',comp:'laliga',ar:'كلاسيكو النجوم',en:'El Clásico Stars',ruleAr:'6 لاعبين من برشلونة وريال مدريد بس',ruleEn:'6 players from Barcelona and Real Madrid only',teams:['83','86']},
+ {date:'2027-01-11',comp:'seriea',ar:'جدار إيطاليا',en:'The Italian Wall',ruleAr:'حارس ومدافعين بس',ruleEn:'Goalkeeper and defenders only',only:[1,2],min:{1:1,2:3}},
+ {date:'2027-01-18',comp:'bundesliga',ar:'ماكينات الأهداف',en:'Goal Machines',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
+ {date:'2027-01-25',comp:'ligue1',ar:'سحرة باريس والباقي',en:'Paris Wizards & the Rest',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
+ {date:'2027-02-01',comp:'cafcl',ar:'عمالقة القارة',en:'Giants of the Continent',ruleAr:'6 لاعبين من دوري أبطال أفريقيا',ruleEn:'6 players from the CAF Champions League'},
+ {date:'2027-02-08',comp:'cafcc',ar:'تحدي الأهلي والرجاء',en:'Al Ahly vs Raja Challenge',ruleAr:'3 من الأهلي و3 من الرجاء',ruleEn:'3 from Al Ahly and 3 from Raja',exact:[{team:'10207',n:3},{team:'8618',n:3}]},
+ {date:'2027-02-15',comp:'epl',ar:'صانعي اللعب',en:'The Playmakers',ruleAr:'لاعبي وسط بس',ruleEn:'Midfielders only',only:[3]},
+ {date:'2027-02-22',comp:'laliga',ar:'هدافي الليجا',en:'LaLiga Scorers',ruleAr:'مهاجمين بس',ruleEn:'Forwards only',only:[4]},
+ {date:'2027-03-01',comp:'seriea',ar:'ديربي ميلانو وروما',en:'Milan & Rome Derby',ruleAr:'6 لاعبين من ميلان وإنتر وروما بس',ruleEn:'6 players from Milan, Inter and Roma only',teams:['103','110','104']},
+ {date:'2027-03-08',comp:'bundesliga',ar:'شباب البوندسليجا',en:'Bundesliga Youth',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
+ {date:'2027-03-15',comp:'ligue1',ar:'سرعة ومهارة',en:'Pace & Skill',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
+ {date:'2027-03-22',comp:'cafcl',ar:'تحدي الشمال والجنوب',en:'North vs South Challenge',ruleAr:'6 لاعبين من دوري أبطال أفريقيا',ruleEn:'6 players from the CAF Champions League'},
+ {date:'2027-03-29',comp:'cafcc',ar:'نجوم دوريك',en:'Stars of Your League',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
+ {date:'2027-04-05',comp:'epl',ar:'سباق اللقب',en:'The Title Race',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
+ {date:'2027-04-12',comp:'laliga',ar:'صراع القمة',en:'Battle at the Top',ruleAr:'6 لاعبين من الدوري الإسباني',ruleEn:'6 players from LaLiga'},
+ {date:'2027-04-19',comp:'seriea',ar:'كاتيناتشو',en:'Catenaccio',ruleAr:'6 لاعبين من الدوري الإيطالي',ruleEn:'6 players from Serie A'},
+ {date:'2027-04-26',comp:'bundesliga',ar:'مهرجان الأهداف',en:'Festival of Goals',ruleAr:'6 لاعبين من الدوري الألماني',ruleEn:'6 players from the Bundesliga'},
+ {date:'2027-05-03',comp:'ligue1',ar:'أبطال فرنسا',en:'Champions of France',ruleAr:'6 لاعبين من الدوري الفرنسي',ruleEn:'6 players from Ligue 1'},
+ {date:'2027-05-10',comp:'cafcc',ar:'طريق النهائي',en:'Road to the Final',ruleAr:'6 لاعبين من الكونفدرالية',ruleEn:'6 players from the Confederation Cup'},
+ {date:'2027-05-17',comp:'epl',ar:'جولة الحسم',en:'The Decider',ruleAr:'6 لاعبين من الدوري الإنجليزي',ruleEn:'6 players from the Premier League'},
 ];
-function weekKey(){const d=new Date();const onejan=new Date(d.getFullYear(),0,1);const w=Math.ceil((((d-onejan)/864e5)+onejan.getDay()+1)/7);return d.getFullYear()+'-W'+w;}
+function challengeDate(ds){const[a,b,c]=ds.split('-').map(Number);return new Date(a,b-1,c);}
+function currentChallenge(now){
+  const today=now?new Date(now):new Date();today.setHours(0,0,0,0);
+  for(let i=0;i<CHALLENGE_SCHEDULE.length;i++){
+    const ch=CHALLENGE_SCHEDULE[i],start=challengeDate(ch.date),end=new Date(start);end.setDate(end.getDate()+7);
+    if(today<start)return{ch,idx:i,phase:'upcoming',start,end,next:CHALLENGE_SCHEDULE[i+1]||null};
+    if(today<end)return{ch,idx:i,phase:'active',start,end,next:CHALLENGE_SCHEDULE[i+1]||null};
+  }
+  const last=CHALLENGE_SCHEDULE[CHALLENGE_SCHEDULE.length-1];
+  return{ch:last,idx:CHALLENGE_SCHEDULE.length-1,phase:'ended',start:challengeDate(last.date),end:null,next:null};
+}
+function challengeContext(){
+  const cur=currentChallenge();const cc=DATA.competitions.find(x=>x.id===cur.ch.comp);
+  const s=getState(cc);
+  const saved=(s.challenge&&s.challenge.week===cur.ch.date&&(!s.challenge.comp||s.challenge.comp===cc.id))?s.challenge.picks:[];
+  const picks=[...new Set(saved)].filter(id=>playerOf(cc,id)).slice(0,CHALLENGE_SIZE);
+  return{...cur,cc,s,picks};
+}
+function challengeRuleText(ch){return settings.lang==='ar'?ch.ruleAr:ch.ruleEn;}
+function challengeTitle(ch){return settings.lang==='ar'?ch.ar:ch.en;}
+function challengeCompName(cc){return cc['name_'+settings.lang]||cc.name_en;}
+function challengeDateLabel(ds){
+  return challengeDate(ds).toLocaleDateString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'numeric'});
+}
+/* Hard condition check for a tentative pick list. Minimum-position
+   requirements are enforced by reserving enough remaining slots, so a
+   team can never be completed in a way that breaks the condition. */
+function challengePickOk(cc,ch,picks){
+  const ps=picks.map(id=>playerOf(cc,id));
+  if(ps.some(p=>!p)||new Set(picks).size!==picks.length||picks.length>CHALLENGE_SIZE)return false;
+  if(ch.only&&ps.some(p=>!ch.only.includes(p.pos)))return false;
+  if(ch.teams&&ps.some(p=>!ch.teams.includes(String(p.team))))return false;
+  if(ch.exact){
+    for(const p of ps)if(!ch.exact.some(e=>e.team===String(p.team)))return false;
+    for(const e of ch.exact){
+      const n=ps.filter(p=>String(p.team)===e.team).length;
+      if(n>e.n)return false;
+      if(e.n-n>CHALLENGE_SIZE-picks.length)return false;
+    }
+  }
+  if(ch.min){
+    let deficit=0;
+    for(const pos in ch.min){
+      const n=ps.filter(p=>p.pos===Number(pos)).length;
+      if(n<ch.min[pos])deficit+=ch.min[pos]-n;
+    }
+    if(deficit>CHALLENGE_SIZE-picks.length)return false;
+  }
+  return true;
+}
+function challengeComplete(cc,ch,picks){
+  return picks.length===CHALLENGE_SIZE&&challengePickOk(cc,ch,picks);
+}
 function challengesHtml(c,s){
-  const wk=weekKey();const ch=CHALLENGES[parseInt(wk.split('W')[1])%CHALLENGES.length];
-  const picks=(s.challenge.week===wk)?s.challenge.picks:[];
-  const total=picks.reduce((a,id)=>a+(playerOf(c,id)?.points||0),0);
-  return `<div class="panel blacklist"><h3>🏆 ${t().challenge}</h3><p><b>${esc(ch[settings.lang]||ch.en)}</b></p>
-  <p class="note">${t().pick5} · ${picks.length}/5 · ${t().total}: <b>${total}</b></p>
-  <div class="row" style="flex-wrap:wrap">${picks.map(id=>{const p=playerOf(c,id);return p?cardHtml(c,p,{showPoints:true,onclick:`challengeTap('${id}')`}):'';}).join('')}</div>
-  ${picks.length?`<button class="btn ghost small" onclick="challengeClear()">${t().reset}</button>`:''}
-  <input id="cq" placeholder="${t().search}" oninput="filterChallenge()">
-  <div id="clist"></div></div>`;
+  const ctx=challengeContext();const{ch,cc,picks,phase,next}=ctx;
+  const total=picks.reduce((a,id)=>a+(playerOf(cc,id)?.points||0),0);
+  const done=challengeComplete(cc,ch,picks);
+  const icons={epl:'🏴󐁧󐁢󐁥󐁮󐁧󐁿',laliga:'🇪🇸',seriea:'🇮🇹',bundesliga:'🇩🇪',ligue1:'🇫🇷',cafcl:'🌍',cafcc:'🏆'};
+  const empty=Array.from({length:CHALLENGE_SIZE-picks.length},()=>`<div class="pcard empty"><span class="plus">+</span></div>`).join('');
+  const schedule=CHALLENGE_SCHEDULE.map((x,i)=>{
+    const xc=DATA.competitions.find(y=>y.id===x.comp);
+    return `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeDateLabel(x.date)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>${esc(challengeCompName(xc))} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`;
+  }).join('');
+  return `<div class="panel blacklist"><h3>🏆 ${t().challenge}</h3>
+  <div class="chalLeague">${icons[ch.comp]||'⚽'} ${t().chalLeague}: <b>${esc(challengeCompName(cc))}</b></div>
+  <p class="chalTitle"><b>${esc(challengeTitle(ch))}</b></p>
+  <p class="note">📌 ${esc(challengeRuleText(ch))}</p>
+  <p class="note">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
+  <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${t().total}: <b>${total}</b></p>
+  ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
+  <div class="chalRow">${picks.map(id=>{const p=playerOf(cc,id);return cardHtml(cc,p,{showPoints:true,onclick:phase==='ended'?'':`challengeTap('${id}')`});}).join('')}${empty}</div>
+  ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
+  ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — ${esc(challengeCompName(DATA.competitions.find(y=>y.id===next.comp)))}</p>`:''}
+  ${phase==='ended'?'':`<input id="cq" placeholder="${t().search}" oninput="filterChallenge()"><div id="clist"></div>`}
+  </div>
+  <div class="panel"><h3>🗓️ ${t().chalSchedule}</h3>${schedule}</div>`;
 }
 window.filterChallenge=function(){
-  const c=comp(),s=getState(c);const wk=weekKey();
-  const picks=(s.challenge.week===wk)?s.challenge.picks:[];
+  const listEl=$('#clist');if(!listEl)return;
+  const{ch,cc,picks,phase}=challengeContext();
+  if(phase==='ended'){listEl.innerHTML='';return;}
   const q=($('#cq')?.value||'').toLowerCase();
-  let list=c.players.filter(p=>!picks.includes(p.id)&&(!q||p.full.toLowerCase().includes(q)||teamOf(c,p.team).name.toLowerCase().includes(q)));
+  let list=cc.players.filter(p=>!picks.includes(p.id)&&challengePickOk(cc,ch,[...picks,p.id])
+    &&(!q||p.full.toLowerCase().includes(q)||p.name.toLowerCase().includes(q)||teamOf(cc,p.team).name.toLowerCase().includes(q)));
   list.sort((a,b)=>b.points-a.points);
-  $('#clist').innerHTML=list.slice(0,50).map(p=>`<button class="listitem" onclick="challengeAdd('${p.id}')">${photoHtml(c,p,'list')}
-    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(c,p.team).name)} · ${t().pos[p.pos]}</span></span><b>${p.points}</b></button>`).join('');
+  listEl.innerHTML=list.slice(0,50).map(p=>`<button class="listitem" onclick="challengeAdd('${p.id}')">${photoHtml(cc,p,'list')}
+    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${t().pos[p.pos]}</span></span><b>${p.points}</b></button>`).join('');
 };
+function saveChallenge(ctx,picks){
+  ctx.s.challenge={week:ctx.ch.date,comp:ctx.cc.id,picks};
+  saveState(ctx.s,ctx.cc.id);render();
+}
 window.challengeAdd=function(id){
-  const c=comp(),s=getState(c);const wk=weekKey();
-  if(s.challenge.week!==wk)s.challenge={week:wk,picks:[]};
-  if(s.challenge.picks.length>=5||s.challenge.picks.includes(id))return;
-  s.challenge.picks.push(id);saveState(s);render();
+  const ctx=challengeContext();
+  if(ctx.phase==='ended')return;
+  if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.includes(id))return;
+  if(!challengePickOk(ctx.cc,ctx.ch,[...ctx.picks,id])){toast('📌 '+challengeRuleText(ctx.ch));return;}
+  saveChallenge(ctx,[...ctx.picks,id]);
+  if(ctx.picks.length+1===CHALLENGE_SIZE)toast(t().chalDone);
 };
 window.challengeClear=function(){
-  const c=comp(),s=getState(c);
-  s.challenge={week:weekKey(),picks:[]};saveState(s);render();
+  const ctx=challengeContext();if(ctx.phase==='ended')return;
+  saveChallenge(ctx,[]);
 };
 window.challengeTap=function(id){
-  const c=comp(),s=getState(c);
-  s.challenge.picks=s.challenge.picks.filter(x=>x!==id);saveState(s);render();
+  const ctx=challengeContext();if(ctx.phase==='ended')return;
+  saveChallenge(ctx,ctx.picks.filter(x=>x!==id));
 };
 /* ---------- leagues ---------- */
 function leaguesHtml(c,s){
