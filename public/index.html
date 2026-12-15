@@ -3,6 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="description" content="فانتازي الدوريات الخمسة الكبرى وأبطال أفريقيا والكونفدرالية">
+<meta name="theme-color" content="#04150c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mr. Fantasy">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Mr. Fantasy</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -277,12 +287,24 @@ body.light .authNote{color:#33523f}
 .chalSchedRow .grow{flex:1;min-width:0}
 .chalSchedRow small{display:block;color:var(--muted);font-size:12px}
 .chalSchedRow.on{background:rgba(242,201,76,.10);border-radius:10px}
+
+/* ---- iPhone PWA: safe areas + add-to-home-screen hint ---- */
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+header{padding-top:calc(10px + env(safe-area-inset-top,0px));padding-inline-start:calc(14px + env(safe-area-inset-left,0px));padding-inline-end:calc(14px + env(safe-area-inset-right,0px))}
+nav{padding-bottom:env(safe-area-inset-bottom,0px)}
+.splash{padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));padding-left:calc(14px + env(safe-area-inset-left,0px));padding-right:calc(14px + env(safe-area-inset-right,0px))}
+.sheet{padding-bottom:calc(18px + env(safe-area-inset-bottom,0px))}
+.toast{bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+#iosHint{display:none;position:fixed;left:calc(12px + env(safe-area-inset-left,0px));right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:95;background:rgba(6,43,22,.97);color:#f4fff7;border:1px solid rgba(242,201,76,.75);border-radius:16px;padding:14px 40px 14px 14px;font-size:14px;line-height:1.8;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+#iosHint button{position:absolute;top:6px;inset-inline-end:8px;background:none;border:0;color:#ffe9a8;font-size:22px;line-height:1;padding:6px;cursor:pointer}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="modal"></div>
+<div id="iosHint" role="note"></div>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="pwa.js"></script>
 </body>
 </html>
