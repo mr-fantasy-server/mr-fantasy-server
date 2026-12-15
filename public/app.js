@@ -133,7 +133,7 @@ window.togglePw=function(id,btn){
 };
 window.pickAvatar=function(input){
   const file=input.files&&input.files[0];if(!file)return;
-  if(!/^image\/(png|jpeg|webp)$/.test(file.type)){toast('الصورة لازم PNG أو JPG أو WebP');return;}
+  if(file.type&&!/^image\//.test(file.type)){toast('اختار صورة من جهازك');input.value='';return;}
   const reader=new FileReader();
   reader.onload=()=>{
     const img=new Image();
@@ -147,10 +147,13 @@ window.pickAvatar=function(input){
       pendingAvatar=canvas.toDataURL('image/jpeg',0.85);
       const prev=document.getElementById('avatarPreview');
       if(prev)prev.innerHTML=`<img class="avatar big" src="${pendingAvatar}" alt="">`;
-      toast('اتحطت صورتك 📸 هتظهر معاك في الدوريات');
+      input.value='';
+      toast('اتحطت صورتك 📸 دوس حفظ الاسم والصورة');
     };
+    img.onerror=()=>{toast('الصورة دي ما اتفتحتش، جرب صورة تانية');input.value='';};
     img.src=reader.result;
   };
+  reader.onerror=()=>{toast('الصورة دي ما اتفتحتش، جرب صورة تانية');input.value='';};
   reader.readAsDataURL(file);
 };
 window.submitAuth=function(ev){
@@ -466,7 +469,7 @@ function renderAuth(){
       ${reg?`<div class="avatarPick">
         <span id="avatarPreview">${pendingAvatar?`<img class="avatar big" src="${pendingAvatar}" alt="">`:'<span class="avatar big avatarInit">📸</span>'}</span>
         <label class="btn ghost small avatarBtn">حط صورتك
-          <input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="pickAvatar(this)"></label>
+          <input type="file" accept="image/*" hidden onchange="pickAvatar(this)"></label>
         <span class="note">صورتك هتظهر معاك في الدوريات</span></div>
       <label>الاسم</label>
       <input id="authName" type="text" autocomplete="name" placeholder="اسمك في الدوري" required>
@@ -880,7 +883,7 @@ function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
     <div class="avatarPick mt"><span id="avatarPreview">${avatarHtml(currentProfile.name||currentUser,pendingAvatar||currentProfile.avatar,'big')}</span>
-    <label class="btn ghost small avatarBtn">غيّر صورتك<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="pickAvatar(this)"></label></div>
+    <label class="btn ghost small avatarBtn">غيّر صورتك<input type="file" accept="image/*" hidden onchange="pickAvatar(this)"></label></div>
     <label>الاسم</label><input id="profileName" type="text" value="${esc(currentProfile.name||'')}" placeholder="اسمك في الدوري">
     <button class="btn gold small mt" onclick="saveProfile()">حفظ الاسم والصورة</button></div>`:''}${claimBoxHtml()}<label>${t().language}</label>
   <select onchange="setLang(this.value)">

@@ -4,16 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Mr. Fantasy</title>
-<meta name="description" content="Mr. Fantasy — فانتازي الدوريات الخمسة الكبرى وأبطال أفريقيا والكونفدرالية">
-<meta name="theme-color" content="#04150c">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Mr. Fantasy">
-
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 :root{--bg:#04150c;--panel:#0a2e1a;--panel2:#0e3d22;--text:#f4fff7;--muted:#a9cbb4;--gold:#f2c94c;--accent:#22c55e;--danger:#ef4444;--card:rgba(226,232,240,.88);--cardtext:#0f172a;--border:rgba(255,255,255,.14)}
@@ -288,23 +278,11 @@ body.light .authNote{color:#33523f}
 .chalSchedRow small{display:block;color:var(--muted);font-size:12px}
 .chalSchedRow.on{background:rgba(242,201,76,.10);border-radius:10px}
 </style>
-<style>
-/* iPhone safe areas (notch / home indicator) */
-header{padding-top:calc(10px + env(safe-area-inset-top))}
-nav{padding-bottom:env(safe-area-inset-bottom)}
-body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
-.sheet{padding-bottom:calc(18px + env(safe-area-inset-bottom))}
-#iosHint{position:fixed;left:12px;right:12px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:90;background:#0a2e1a;color:#f4fff7;border:1px solid rgba(242,201,76,.6);border-radius:16px;padding:12px 14px;font-size:14px;line-height:1.7;box-shadow:0 12px 32px rgba(0,0,0,.5);display:none}
-#iosHint b{color:#f2c94c}
-#iosHint button{float:left;background:none;border:0;color:#f2c94c;font-size:18px;font-weight:900;padding:0 2px}
-</style>
 </head>
 <body>
 <div id="app"></div>
 <div id="modal"></div>
-<div id="iosHint" dir="rtl"></div>
 <script src="data.js"></script>
-<script src="pwa.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
