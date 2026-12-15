@@ -2,11 +2,11 @@
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const L={
- ar:{choose:'اختار القسم',chooseSub:'كل قسم منفصل بلاعيبته وفريقه فقط',points:'نقاطي',team:'فريقي',transfers:'ترانسفير',challenges:'التحديات',leagues:'الدوريات',fixtures:'الماتشات',table:'الترتيب',settings:'الإعدادات',change:'تغيير القسم',bank:'في البنك',free:'تبديلات مجانية',cost:'التكلفة',gw:'الجولة',total:'مجموع النقاط',bench:'الدكة',captain:'كابتن',vice:'نائب الكابتن',sell:'بيع',profile:'بروفايل اللاعب',buy:'شراء',restore:'استرجاع اللاعب',confirm:'تأكيد التبديلات',reset:'إلغاء التغييرات',auto:'اختيار تلقائي',search:'ابحث بالاسم أو الفريق',allTeams:'كل الفرق',maxPrice:'أقصى سعر',sortPoints:'الأعلى نقاطًا',sortPrice:'السعر',language:'اللغة',theme:'المظهر',sunny:'مشمس',dark:'مظلم',refresh:'تحديث البيانات',resetData:'تصفير بيانات القسم',createLeague:'إنشاء دوري',createH2H:'إنشاء دوري واحد ضد واحد',joinLeague:'الانضمام إلى دوري',leagueName:'اسم الدوري',yourName:'اسمك',code:'كود الدوري',create:'إنشاء',join:'انضمام',addMember:'إضافة صديق (نقاط يدوية)',memberName:'اسم الصديق',memberPts:'نقاطه',add:'إضافة',challenge:'تحدي الأسبوع',pick5:'اختار 5 لاعبين — ميزانية مفتوحة',save:'حفظ',swap:'تبديل مع الدكة',makeCap:'تعيين كابتن',makeVice:'تعيين نائب كابتن',close:'إغلاق',buyPrice:'سعر الشراء',curPrice:'السعر الحالي',sellPrice:'سعر البيع',pointsLbl:'النقاط',goals:'أهداف',assists:'صناعة',apps:'مشاركات',last5:'آخر 5 جولات',upcoming:'الماتشات القادمة',live:'مباشر',noLive:'لا توجد مباريات مباشرة الآن',estimated:'النقاط والأسعار في هذا القسم تقديرية من إحصائيات ESPN، لأن البطولة ليس لها فانتازي رسمي بنفس نظام الإنجليزي.',localLeagues:'الدوريات هنا محلية على جهازك؛ نقاط الأصدقاء تُدخل يدويًا لعدم وجود سيرفر حسابات.',updated:'آخر تحديث',refreshing:'جارٍ التحديث…',refreshOk:'تم تحديث البيانات',refreshFail:'تعذر التحديث، نعرض النسخة المحفوظة',pos:['','حارس','مدافع','وسط','مهاجم'],freeHit:'فري هيت',wildcard:'وايلد كارد',triple:'تريبل كابتن',benchBoost:'بينش بوست',used:'استُخدمت',active:'مفعّلة',played:'لعب',won:'فاز',drawn:'تعادل',lost:'خسر',gf:'له',ga:'عليه',gd:'الفرق',pts:'نقطة'},
- en:{choose:'Choose a competition',chooseSub:'Each section is separate with only its players and team',points:'My Points',team:'My Team',transfers:'Transfers',challenges:'Challenges',leagues:'Leagues',fixtures:'Fixtures',table:'Table',settings:'Settings',change:'Change section',bank:'Bank',free:'Free transfers',cost:'Cost',gw:'Gameweek',total:'Total points',bench:'Bench',captain:'Captain',vice:'Vice-captain',sell:'Sell',profile:'Player profile',buy:'Buy',restore:'Restore player',confirm:'Confirm transfers',reset:'Reset changes',auto:'Auto pick',search:'Search name or team',allTeams:'All teams',maxPrice:'Max price',sortPoints:'Most points',sortPrice:'Price',language:'Language',theme:'Appearance',sunny:'Sunny',dark:'Dark',refresh:'Refresh data',resetData:'Reset section data',createLeague:'Create league',createH2H:'Create head-to-head league',joinLeague:'Join a league',leagueName:'League name',yourName:'Your name',code:'League code',create:'Create',join:'Join',addMember:'Add friend (manual points)',memberName:'Friend name',memberPts:'Their points',add:'Add',challenge:'Weekly challenge',pick5:'Pick 5 players — unlimited budget',save:'Save',swap:'Swap with bench',makeCap:'Make captain',makeVice:'Make vice-captain',close:'Close',buyPrice:'Purchase price',curPrice:'Current price',sellPrice:'Selling price',pointsLbl:'Points',goals:'Goals',assists:'Assists',apps:'Appearances',last5:'Last 5 gameweeks',upcoming:'Upcoming fixtures',live:'LIVE',noLive:'No live matches now',estimated:'Points and prices in this section are estimated from ESPN stats, as this competition has no official fantasy game like the Premier League.',localLeagues:'Leagues here are local on your device; friends’ points are entered manually as there is no account server.',updated:'Last updated',refreshing:'Refreshing…',refreshOk:'Data updated',refreshFail:'Refresh failed, showing saved data',pos:['','Goalkeeper','Defender','Midfielder','Forward'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Used',active:'Active',played:'P',won:'W',drawn:'D',lost:'L',gf:'GF',ga:'GA',gd:'GD',pts:'Pts'},
- de:{choose:'Wettbewerb wählen',chooseSub:'Jeder Bereich ist getrennt',points:'Meine Punkte',team:'Mein Team',transfers:'Transfers',challenges:'Challenges',leagues:'Ligen',fixtures:'Spiele',table:'Tabelle',settings:'Einstellungen',change:'Bereich wechseln',bank:'Bank',free:'Freie Transfers',cost:'Kosten',gw:'Spieltag',total:'Gesamtpunkte',bench:'Bank',captain:'Kapitän',vice:'Vizekapitän',sell:'Verkaufen',profile:'Spielerprofil',buy:'Kaufen',restore:'Spieler zurückholen',confirm:'Transfers bestätigen',reset:'Änderungen zurücksetzen',auto:'Automatisch wählen',search:'Name oder Team suchen',allTeams:'Alle Teams',maxPrice:'Max. Preis',sortPoints:'Meiste Punkte',sortPrice:'Preis',language:'Sprache',theme:'Darstellung',sunny:'Hell',dark:'Dunkel',refresh:'Daten aktualisieren',resetData:'Bereich zurücksetzen',createLeague:'Liga erstellen',createH2H:'Head-to-Head-Liga erstellen',joinLeague:'Liga beitreten',leagueName:'Liganame',yourName:'Dein Name',code:'Ligacode',create:'Erstellen',join:'Beitreten',addMember:'Freund hinzufügen',memberName:'Name',memberPts:'Punkte',add:'Hinzufügen',challenge:'Wochen-Challenge',pick5:'5 Spieler wählen — unbegrenztes Budget',save:'Speichern',swap:'Mit Bank tauschen',makeCap:'Kapitän machen',makeVice:'Vizekapitän machen',close:'Schließen',buyPrice:'Kaufpreis',curPrice:'Aktueller Preis',sellPrice:'Verkaufspreis',pointsLbl:'Punkte',goals:'Tore',assists:'Vorlagen',apps:'Einsätze',last5:'Letzte 5 Spieltage',upcoming:'Kommende Spiele',live:'LIVE',noLive:'Keine Live-Spiele',estimated:'Punkte und Preise sind aus ESPN-Statistiken geschätzt.',localLeagues:'Ligen sind lokal; Punkte von Freunden werden manuell eingetragen.',updated:'Aktualisiert',refreshing:'Aktualisieren…',refreshOk:'Daten aktualisiert',refreshFail:'Aktualisierung fehlgeschlagen',pos:['','Torwart','Abwehr','Mittelfeld','Sturm'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Benutzt',active:'Aktiv',played:'Sp',won:'S',drawn:'U',lost:'N',gf:'Tore',ga:'Gegentore',gd:'Diff',pts:'Pkt'},
- es:{choose:'Elige competición',chooseSub:'Cada sección es independiente',points:'Mis puntos',team:'Mi equipo',transfers:'Fichajes',challenges:'Desafíos',leagues:'Ligas',fixtures:'Partidos',table:'Clasificación',settings:'Ajustes',change:'Cambiar sección',bank:'Banco',free:'Fichajes gratis',cost:'Coste',gw:'Jornada',total:'Puntos totales',bench:'Banquillo',captain:'Capitán',vice:'Vicecapitán',sell:'Vender',profile:'Perfil',buy:'Comprar',restore:'Recuperar jugador',confirm:'Confirmar fichajes',reset:'Deshacer cambios',auto:'Elección automática',search:'Buscar nombre o equipo',allTeams:'Todos los equipos',maxPrice:'Precio máximo',sortPoints:'Más puntos',sortPrice:'Precio',language:'Idioma',theme:'Apariencia',sunny:'Claro',dark:'Oscuro',refresh:'Actualizar datos',resetData:'Restablecer sección',createLeague:'Crear liga',createH2H:'Crear liga uno contra uno',joinLeague:'Unirse a una liga',leagueName:'Nombre de la liga',yourName:'Tu nombre',code:'Código',create:'Crear',join:'Unirse',addMember:'Añadir amigo',memberName:'Nombre',memberPts:'Puntos',add:'Añadir',challenge:'Desafío semanal',pick5:'Elige 5 jugadores — presupuesto ilimitado',save:'Guardar',swap:'Cambiar con banquillo',makeCap:'Hacer capitán',makeVice:'Hacer vicecapitán',close:'Cerrar',buyPrice:'Precio de compra',curPrice:'Precio actual',sellPrice:'Precio de venta',pointsLbl:'Puntos',goals:'Goles',assists:'Asistencias',apps:'Partidos',last5:'Últimas 5 jornadas',upcoming:'Próximos partidos',live:'EN VIVO',noLive:'Sin partidos en vivo',estimated:'Puntos y precios estimados desde estadísticas de ESPN.',localLeagues:'Ligas locales; puntos de amigos manuales.',updated:'Actualizado',refreshing:'Actualizando…',refreshOk:'Datos actualizados',refreshFail:'No se pudo actualizar',pos:['','Portero','Defensa','Centrocampista','Delantero'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitán',benchBoost:'Bench Boost',used:'Usado',active:'Activo',played:'PJ',won:'G',drawn:'E',lost:'P',gf:'GF',ga:'GC',gd:'DG',pts:'Pts'},
- fr:{choose:'Choisissez une compétition',chooseSub:'Chaque section est séparée',points:'Mes points',team:'Mon équipe',transfers:'Transferts',challenges:'Défis',leagues:'Ligues',fixtures:'Matchs',table:'Classement',settings:'Réglages',change:'Changer de section',bank:'Banque',free:'Transferts gratuits',cost:'Coût',gw:'Journée',total:'Points totaux',bench:'Banc',captain:'Capitaine',vice:'Vice-capitaine',sell:'Vendre',profile:'Profil du joueur',buy:'Acheter',restore:'Restaurer le joueur',confirm:'Confirmer les transferts',reset:'Annuler les changements',auto:'Choix automatique',search:'Rechercher nom ou équipe',allTeams:'Toutes les équipes',maxPrice:'Prix max',sortPoints:'Plus de points',sortPrice:'Prix',language:'Langue',theme:'Apparence',sunny:'Clair',dark:'Sombre',refresh:'Actualiser les données',resetData:'Réinitialiser la section',createLeague:'Créer une ligue',createH2H:'Créer une ligue face-à-face',joinLeague:'Rejoindre une ligue',leagueName:'Nom de la ligue',yourName:'Votre nom',code:'Code de la ligue',create:'Créer',join:'Rejoindre',addMember:'Ajouter un ami',memberName:'Nom',memberPts:'Points',add:'Ajouter',challenge:'Défi hebdomadaire',pick5:'Choisissez 5 joueurs — budget illimité',save:'Enregistrer',swap:'Échanger avec le banc',makeCap:'Nommer capitaine',makeVice:'Nommer vice-capitaine',close:'Fermer',buyPrice:'Prix d’achat',curPrice:'Prix actuel',sellPrice:'Prix de vente',pointsLbl:'Points',goals:'Buts',assists:'Passes décisives',apps:'Matchs',last5:'5 dernières journées',upcoming:'Prochains matchs',live:'EN DIRECT',noLive:'Aucun match en direct',estimated:'Points et prix estimés à partir des statistiques ESPN.',localLeagues:'Ligues locales; points des amis manuels.',updated:'Mis à jour',refreshing:'Actualisation…',refreshOk:'Données actualisées',refreshFail:'Échec de l’actualisation',pos:['','Gardien','Défenseur','Milieu','Attaquant'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitaine',benchBoost:'Bench Boost',used:'Utilisé',active:'Actif',played:'J',won:'G',drawn:'N',lost:'P',gf:'BP',ga:'BC',gd:'Diff',pts:'Pts'}
+ ar:{choose:'اختار القسم',chooseSub:'كل قسم منفصل بلاعيبته وفريقه فقط',points:'نقاطي',team:'فريقي',transfers:'ترانسفير',challenges:'التحديات',leagues:'الدوريات',fixtures:'الماتشات',table:'الترتيب',settings:'الإعدادات',change:'تغيير القسم',bank:'في البنك',free:'تبديلات مجانية',cost:'التكلفة',gw:'الجولة',total:'مجموع النقاط',bench:'الدكة',captain:'كابتن',vice:'نائب الكابتن',sell:'بيع',profile:'بروفايل اللاعب',buy:'شراء',restore:'استرجاع اللاعب',confirm:'تأكيد التبديلات',reset:'إلغاء التغييرات',auto:'اختيار تلقائي',search:'ابحث بالاسم أو الفريق',allTeams:'كل الفرق',maxPrice:'أقصى سعر',sortPoints:'الأعلى نقاطًا',sortPrice:'السعر',language:'اللغة',theme:'المظهر',sunny:'مشمس',dark:'مظلم',refresh:'تحديث البيانات',resetData:'تصفير بيانات القسم',createLeague:'إنشاء دوري',createH2H:'إنشاء دوري واحد ضد واحد',joinLeague:'الانضمام إلى دوري',leagueName:'اسم الدوري',yourName:'اسمك',code:'كود الدوري',create:'إنشاء',join:'انضمام',addMember:'إضافة صديق (نقاط يدوية)',memberName:'اسم الصديق',memberPts:'نقاطه',add:'إضافة',challenge:'تحدي الأسبوع',pick5:'اختار 5 لاعبين — ميزانية مفتوحة',save:'حفظ',swap:'تبديل مع الدكة',makeCap:'تعيين كابتن',makeVice:'تعيين نائب كابتن',close:'إغلاق',buyPrice:'سعر الشراء',curPrice:'السعر الحالي',sellPrice:'سعر البيع',pointsLbl:'النقاط',goals:'أهداف',assists:'صناعة',apps:'مشاركات',last5:'آخر 5 جولات',upcoming:'الماتشات القادمة',live:'مباشر',noLive:'لا توجد مباريات مباشرة الآن',estimated:'النقاط والأسعار في هذا القسم تقديرية من إحصائيات ESPN، لأن البطولة ليس لها فانتازي رسمي بنفس نظام الإنجليزي.',localLeagues:'حسابك وتشكيلتك ونقطك بتتزامن مع كل اللي في الدوري على طول.',updated:'آخر تحديث',refreshing:'جارٍ التحديث…',refreshOk:'تم تحديث البيانات',refreshFail:'تعذر التحديث، نعرض النسخة المحفوظة',pos:['','حارس','مدافع','وسط','مهاجم'],freeHit:'فري هيت',wildcard:'وايلد كارد',triple:'تريبل كابتن',benchBoost:'بينش بوست',used:'استُخدمت',active:'مفعّلة',played:'لعب',won:'فاز',drawn:'تعادل',lost:'خسر',gf:'له',ga:'عليه',gd:'الفرق',pts:'نقطة'},
+ en:{choose:'Choose a competition',chooseSub:'Each section is separate with only its players and team',points:'My Points',team:'My Team',transfers:'Transfers',challenges:'Challenges',leagues:'Leagues',fixtures:'Fixtures',table:'Table',settings:'Settings',change:'Change section',bank:'Bank',free:'Free transfers',cost:'Cost',gw:'Gameweek',total:'Total points',bench:'Bench',captain:'Captain',vice:'Vice-captain',sell:'Sell',profile:'Player profile',buy:'Buy',restore:'Restore player',confirm:'Confirm transfers',reset:'Reset changes',auto:'Auto pick',search:'Search name or team',allTeams:'All teams',maxPrice:'Max price',sortPoints:'Most points',sortPrice:'Price',language:'Language',theme:'Appearance',sunny:'Sunny',dark:'Dark',refresh:'Refresh data',resetData:'Reset section data',createLeague:'Create league',createH2H:'Create head-to-head league',joinLeague:'Join a league',leagueName:'League name',yourName:'Your name',code:'League code',create:'Create',join:'Join',addMember:'Add friend (manual points)',memberName:'Friend name',memberPts:'Their points',add:'Add',challenge:'Weekly challenge',pick5:'Pick 5 players — unlimited budget',save:'Save',swap:'Swap with bench',makeCap:'Make captain',makeVice:'Make vice-captain',close:'Close',buyPrice:'Purchase price',curPrice:'Current price',sellPrice:'Selling price',pointsLbl:'Points',goals:'Goals',assists:'Assists',apps:'Appearances',last5:'Last 5 gameweeks',upcoming:'Upcoming fixtures',live:'LIVE',noLive:'No live matches now',estimated:'Points and prices in this section are estimated from ESPN stats, as this competition has no official fantasy game like the Premier League.',localLeagues:'Your account, squad and points sync live with everyone in the league.',updated:'Last updated',refreshing:'Refreshing…',refreshOk:'Data updated',refreshFail:'Refresh failed, showing saved data',pos:['','Goalkeeper','Defender','Midfielder','Forward'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Used',active:'Active',played:'P',won:'W',drawn:'D',lost:'L',gf:'GF',ga:'GA',gd:'GD',pts:'Pts'},
+ de:{choose:'Wettbewerb wählen',chooseSub:'Jeder Bereich ist getrennt',points:'Meine Punkte',team:'Mein Team',transfers:'Transfers',challenges:'Challenges',leagues:'Ligen',fixtures:'Spiele',table:'Tabelle',settings:'Einstellungen',change:'Bereich wechseln',bank:'Bank',free:'Freie Transfers',cost:'Kosten',gw:'Spieltag',total:'Gesamtpunkte',bench:'Bank',captain:'Kapitän',vice:'Vizekapitän',sell:'Verkaufen',profile:'Spielerprofil',buy:'Kaufen',restore:'Spieler zurückholen',confirm:'Transfers bestätigen',reset:'Änderungen zurücksetzen',auto:'Automatisch wählen',search:'Name oder Team suchen',allTeams:'Alle Teams',maxPrice:'Max. Preis',sortPoints:'Meiste Punkte',sortPrice:'Preis',language:'Sprache',theme:'Darstellung',sunny:'Hell',dark:'Dunkel',refresh:'Daten aktualisieren',resetData:'Bereich zurücksetzen',createLeague:'Liga erstellen',createH2H:'Head-to-Head-Liga erstellen',joinLeague:'Liga beitreten',leagueName:'Liganame',yourName:'Dein Name',code:'Ligacode',create:'Erstellen',join:'Beitreten',addMember:'Freund hinzufügen',memberName:'Name',memberPts:'Punkte',add:'Hinzufügen',challenge:'Wochen-Challenge',pick5:'5 Spieler wählen — unbegrenztes Budget',save:'Speichern',swap:'Mit Bank tauschen',makeCap:'Kapitän machen',makeVice:'Vizekapitän machen',close:'Schließen',buyPrice:'Kaufpreis',curPrice:'Aktueller Preis',sellPrice:'Verkaufspreis',pointsLbl:'Punkte',goals:'Tore',assists:'Vorlagen',apps:'Einsätze',last5:'Letzte 5 Spieltage',upcoming:'Kommende Spiele',live:'LIVE',noLive:'Keine Live-Spiele',estimated:'Punkte und Preise sind aus ESPN-Statistiken geschätzt.',localLeagues:'Konto, Team und Punkte werden live mit allen in der Liga synchronisiert.',updated:'Aktualisiert',refreshing:'Aktualisieren…',refreshOk:'Daten aktualisiert',refreshFail:'Aktualisierung fehlgeschlagen',pos:['','Torwart','Abwehr','Mittelfeld','Sturm'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple Captain',benchBoost:'Bench Boost',used:'Benutzt',active:'Aktiv',played:'Sp',won:'S',drawn:'U',lost:'N',gf:'Tore',ga:'Gegentore',gd:'Diff',pts:'Pkt'},
+ es:{choose:'Elige competición',chooseSub:'Cada sección es independiente',points:'Mis puntos',team:'Mi equipo',transfers:'Fichajes',challenges:'Desafíos',leagues:'Ligas',fixtures:'Partidos',table:'Clasificación',settings:'Ajustes',change:'Cambiar sección',bank:'Banco',free:'Fichajes gratis',cost:'Coste',gw:'Jornada',total:'Puntos totales',bench:'Banquillo',captain:'Capitán',vice:'Vicecapitán',sell:'Vender',profile:'Perfil',buy:'Comprar',restore:'Recuperar jugador',confirm:'Confirmar fichajes',reset:'Deshacer cambios',auto:'Elección automática',search:'Buscar nombre o equipo',allTeams:'Todos los equipos',maxPrice:'Precio máximo',sortPoints:'Más puntos',sortPrice:'Precio',language:'Idioma',theme:'Apariencia',sunny:'Claro',dark:'Oscuro',refresh:'Actualizar datos',resetData:'Restablecer sección',createLeague:'Crear liga',createH2H:'Crear liga uno contra uno',joinLeague:'Unirse a una liga',leagueName:'Nombre de la liga',yourName:'Tu nombre',code:'Código',create:'Crear',join:'Unirse',addMember:'Añadir amigo',memberName:'Nombre',memberPts:'Puntos',add:'Añadir',challenge:'Desafío semanal',pick5:'Elige 5 jugadores — presupuesto ilimitado',save:'Guardar',swap:'Cambiar con banquillo',makeCap:'Hacer capitán',makeVice:'Hacer vicecapitán',close:'Cerrar',buyPrice:'Precio de compra',curPrice:'Precio actual',sellPrice:'Precio de venta',pointsLbl:'Puntos',goals:'Goles',assists:'Asistencias',apps:'Partidos',last5:'Últimas 5 jornadas',upcoming:'Próximos partidos',live:'EN VIVO',noLive:'Sin partidos en vivo',estimated:'Puntos y precios estimados desde estadísticas de ESPN.',localLeagues:'Tu cuenta, equipo y puntos se sincronizan en vivo con toda la liga.',updated:'Actualizado',refreshing:'Actualizando…',refreshOk:'Datos actualizados',refreshFail:'No se pudo actualizar',pos:['','Portero','Defensa','Centrocampista','Delantero'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitán',benchBoost:'Bench Boost',used:'Usado',active:'Activo',played:'PJ',won:'G',drawn:'E',lost:'P',gf:'GF',ga:'GC',gd:'DG',pts:'Pts'},
+ fr:{choose:'Choisissez une compétition',chooseSub:'Chaque section est séparée',points:'Mes points',team:'Mon équipe',transfers:'Transferts',challenges:'Défis',leagues:'Ligues',fixtures:'Matchs',table:'Classement',settings:'Réglages',change:'Changer de section',bank:'Banque',free:'Transferts gratuits',cost:'Coût',gw:'Journée',total:'Points totaux',bench:'Banc',captain:'Capitaine',vice:'Vice-capitaine',sell:'Vendre',profile:'Profil du joueur',buy:'Acheter',restore:'Restaurer le joueur',confirm:'Confirmer les transferts',reset:'Annuler les changements',auto:'Choix automatique',search:'Rechercher nom ou équipe',allTeams:'Toutes les équipes',maxPrice:'Prix max',sortPoints:'Plus de points',sortPrice:'Prix',language:'Langue',theme:'Apparence',sunny:'Clair',dark:'Sombre',refresh:'Actualiser les données',resetData:'Réinitialiser la section',createLeague:'Créer une ligue',createH2H:'Créer une ligue face-à-face',joinLeague:'Rejoindre une ligue',leagueName:'Nom de la ligue',yourName:'Votre nom',code:'Code de la ligue',create:'Créer',join:'Rejoindre',addMember:'Ajouter un ami',memberName:'Nom',memberPts:'Points',add:'Ajouter',challenge:'Défi hebdomadaire',pick5:'Choisissez 5 joueurs — budget illimité',save:'Enregistrer',swap:'Échanger avec le banc',makeCap:'Nommer capitaine',makeVice:'Nommer vice-capitaine',close:'Fermer',buyPrice:'Prix d’achat',curPrice:'Prix actuel',sellPrice:'Prix de vente',pointsLbl:'Points',goals:'Buts',assists:'Passes décisives',apps:'Matchs',last5:'5 dernières journées',upcoming:'Prochains matchs',live:'EN DIRECT',noLive:'Aucun match en direct',estimated:'Points et prix estimés à partir des statistiques ESPN.',localLeagues:'Votre compte, équipe et points se synchronisent en direct avec toute la ligue.',updated:'Mis à jour',refreshing:'Actualisation…',refreshOk:'Données actualisées',refreshFail:'Échec de l’actualisation',pos:['','Gardien','Défenseur','Milieu','Attaquant'],freeHit:'Free Hit',wildcard:'Wildcard',triple:'Triple capitaine',benchBoost:'Bench Boost',used:'Utilisé',active:'Actif',played:'J',won:'G',drawn:'N',lost:'P',gf:'BP',ga:'BC',gd:'Diff',pts:'Pts'}
 };
 let DATA=window.DATA;
 let settings={lang:'ar',theme:'dark'};
@@ -163,7 +163,7 @@ window.submitAuth=function(ev){
     if(e1)e1.value=email;if(e2)e2.value=pw;return false;};
   if(!validEmail(email))return fail('اكتب إيميل صحيح زي name@example.com');
   if(authMode==='forgot'||authMode==='reset'){
-    if(!apiBase())return fail('نسيت الرقم السري بيتبعت على الجيميل من السيرفر، ولسه مفيش سيرفر مربوط. اربط السيرفر من الإعدادات بعد الدخول، أو كلم صاحب الدوري');
+    
     authBusy=true;authError='';render();
     const done=(fn)=>{authBusy=false;fn();render();
       const e1=$('#authEmail');if(e1)e1.value=email;};
@@ -258,10 +258,10 @@ window.logout=function(){
   toast('تم تسجيل الخروج 👋');
 };
 
-/* ---------- 2.0: shared-server API layer ----------
-   The app is ready to link every installed copy through ONE public
-   server (accounts, squads, leagues, live points). Set the server
-   base URL in Settings ("ربط السيرفر") or localStorage 'mf-api-base'.
+/* ---------- shared-server API layer ----------
+   Every installed copy links through ONE public server (accounts,
+   squads, leagues, live points). The server address is fixed in
+   code and is never shown in or changeable from the UI.
    Contract: hidden_files/SERVER-API.md
      POST /auth/register {email,password} -> {token,user:{email}}
      POST /auth/login    {email,password} -> {token,user:{email}}
@@ -271,14 +271,11 @@ window.logout=function(){
      PUT  /me/state/:compId {state,updatedAt}
      POST /me/points {compId,total,gw,at}
      GET  /leagues/:compId -> {people,h2h}   (server-computed)
-   With NO server configured the app runs in honest local mode:
-   accounts/points live on this device only and do NOT reach other
-   people. With a server configured, auth is server-authoritative and
-   every state change is queued and synced (offline queue included). */
-const API_BASE_KEY='mf-api-base';
+   Auth is server-authoritative and every state change is queued
+   and synced (offline queue included). */
 const DEFAULT_API_BASE='https://mr-fantasy-server.vercel.app';
 let syncTimer=null, syncing=false;
-function apiBase(){return (localStorage.getItem(API_BASE_KEY)||DEFAULT_API_BASE).replace(/\/+$/,'');}
+function apiBase(){return DEFAULT_API_BASE;}
 function hasServerSession(){const s=sessionData();return !!(s&&s.server&&s.token);}
 function sessionData(){try{return JSON.parse(localStorage.getItem(SESSION_KEY));}catch(e){return null;}}
 async function apiFetch(path,opts={}){
@@ -429,20 +426,6 @@ window.saveProfile=async function(){
   }
   pendingAvatar='';render();toast('اتحفظ اسمك وصورتك 👑 هيظهروا في الدوريات');
 };
-window.setApiBase=async function(){
-  const el=$('#apiBaseInput');const url=((el&&el.value)||'').trim().replace(/\/+$/,'');
-  if(!url){localStorage.removeItem(API_BASE_KEY);render();
-    toast('رجعنا لسيرفر Mr. Fantasy الافتراضي 🌐');render();return;}
-  if(!/^https:\/\/.+/i.test(url)&&!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url)){
-    toast('رابط السيرفر لازم يبدأ بـ https://');return;}
-  localStorage.setItem(API_BASE_KEY,url);
-  try{
-    const h=await apiFetch('/health');
-    toast(h&&h.ok?'✅ السيرفر شغال ومربوط':'السيرفر رد، بس من غير تأكيد صحة');
-    if(currentUser)pullSync();
-  }catch(e){toast('مش قادر أوصل للسيرفر ده — اتأكد من الرابط');}
-  render();
-};
 window.claimParticipant=async function(){
   const el=document.getElementById('claimCodeInput');
   const claimCode=((el&&el.value)||'').trim();
@@ -464,17 +447,6 @@ function claimBoxHtml(){
     <div>🏆 لو انت واحد من الـ18 مشاركًا في دوري الكونفدرالية، اكتب كود الاستلام الخاص بيك عشان حسابك يتربط بصفك ونقطك وترتيبك على طول. الكود بيشتغل مرة واحدة بس.</div>
     <div class="flex mt"><input id="claimCodeInput" dir="ltr" style="flex:1;min-width:180px" placeholder="MRF-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
     <button class="btn gold small" onclick="claimParticipant()">ربط حسابي بصفّي</button></div></div>`;
-}
-function serverBoxHtml(){
-  const base=apiBase();
-  return `<div class="accountBox" style="display:block">
-    <div>${base?'🌐 مربوط بسيرفر: <span dir="ltr">'+esc(base)+'</span>'
-      :'📱 وضع محلي: الحسابات والنقط على الجهاز ده بس ومش بتسمع عند باقي الناس لحد ما يتربط سيرفر عام'}</div>
-    <div class="flex mt"><input id="apiBaseInput" dir="ltr" style="flex:1;min-width:180px"
-      placeholder="https://api.example.com" value="${esc(base)}">
-    <button class="btn gold small" onclick="setApiBase()">ربط السيرفر</button></div>
-    <p class="note">السيرفر العام مربوط افتراضيًا من أول تشغيل: حسابات واحدة،
-      تشكيلات ونقط كل واحد تتحدث عند الكل على طول. تغيير الرابط هنا للتجربة بس، وسيبه فاضي للرجوع للافتراضي.</p></div>`;
 }
 function renderAuth(){
   const reg=authMode==='register';
@@ -521,8 +493,7 @@ function renderAuth(){
       ${!forgot&&!reset?`<button type="button" class="forgotLink" onclick="setAuthMode('forgot')">نسيت الرقم السري؟</button>`
         :`<button type="button" class="forgotLink" onclick="setAuthMode('login')">رجوع لتسجيل الدخول</button>`}
       <p class="note authNote">${hasAccounts?'':'أول مرة هنا؟ اعمل حساب جديد بالإيميل والباسورد. '}
-        ${apiBase()?'🌐 حسابك هيتربط بالسيرفر ويسمع عند كل اللي مثبتين البرنامج.'
-          :'📱 لسه مفيش سيرفر عام مربوط، فالحساب محلي على الجهاز ده بس: مفيش تأكيد إيميل ولا استرجاع باسورد ولا مزامنة بين الأجهزة والناس لحد ما يتربط السيرفر من الإعدادات.'}
+        🌐 حسابك مربوط ويسمع عند كل اللي مثبتين البرنامج.
         الباسورد مش بيتحفظ كنص صريح.</p>
     </form>
   </div></main>`;
@@ -911,22 +882,19 @@ function settingsHtml(inPicker){
     <div class="avatarPick mt"><span id="avatarPreview">${avatarHtml(currentProfile.name||currentUser,pendingAvatar||currentProfile.avatar,'big')}</span>
     <label class="btn ghost small avatarBtn">غيّر صورتك<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="pickAvatar(this)"></label></div>
     <label>الاسم</label><input id="profileName" type="text" value="${esc(currentProfile.name||'')}" placeholder="اسمك في الدوري">
-    <button class="btn gold small mt" onclick="saveProfile()">حفظ الاسم والصورة</button></div>`:''}${claimBoxHtml()}${serverBoxHtml()}<label>${t().language}</label>
+    <button class="btn gold small mt" onclick="saveProfile()">حفظ الاسم والصورة</button></div>`:''}${claimBoxHtml()}<label>${t().language}</label>
   <select onchange="setLang(this.value)">
     ${[['ar','العربية'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français']].map(([v,n])=>`<option value="${v}" ${settings.lang===v?'selected':''}>${n}</option>`).join('')}
   </select>
   <label>${t().theme}</label>
   <div class="flex"><button class="btn ${settings.theme==='sunny'?'gold':'ghost'}" onclick="setTheme('sunny')">☀️ ${t().sunny}</button>
   <button class="btn ${settings.theme==='dark'?'gold':'ghost'}" onclick="setTheme('dark')">🌙 ${t().dark}</button></div>
-  ${inPicker?'':`<div class="mt flex"><button class="btn" onclick="refreshData(true)">${t().refresh}</button>
-  <button class="btn danger" onclick="resetSection()">${t().resetData}</button></div>
-  <p class="note">${t().updated}: ${esc(DATA.generatedAt||'')} · ${esc(comp().source||'')}</p>
+  ${inPicker?'':`  <p class="note">${t().updated}: ${esc(DATA.generatedAt||'')} · ${esc(comp().source||'')}</p>
   ${comp().id==='cafcc'?'<p class="note">قسم الكونفدرالية بقوانين خاصة وأسعار ونقط صاحب الدوري (439 لاعبًا)؛ كل اللاعبين بتيشيرت النادي.</p><button class="btn gold small" onclick="showCafccRules()">📜 قوانين الكونفدرالية</button>':(comp().estimated?`<p class="note">${t().estimated}</p>`:'')}
   <p class="note">${t().localLeagues}</p>`}`;
 }
 window.setLang=function(v){settings.lang=v;saveSettings();render();};
 window.setTheme=function(v){settings.theme=v;saveSettings();render();};
-window.resetSection=function(){localStorage.removeItem(stateKey());render();toast(t().resetData);};
 function totalPoints(c,s){
   if(!isComplete(c,s))return s.squad.reduce((a,id)=>a+gwPoints(c,playerOf(c,id)),0);
   const cap=s.captain&&playerOf(c,s.captain)?gwPoints(c,playerOf(c,s.captain)):0;
@@ -1360,7 +1328,7 @@ window.challengeTap=function(id){
   const c=comp(),s=getState(c);
   s.challenge.picks=s.challenge.picks.filter(x=>x!==id);saveState(s);render();
 };
-/* ---------- leagues (local) ---------- */
+/* ---------- leagues ---------- */
 function leaguesHtml(c,s){
   const myPts=totalPoints(c,s);
   if(isCafcc(c)){
@@ -1370,7 +1338,7 @@ function leaguesHtml(c,s){
       :[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts);
     if(people.length){
       const classic=`<div class="panel"><h3>🏆 دوري الكونفدرالية — الترتيب العام</h3>
-        <p class="note">${live?'🌐 النقط دي حية من السيرفر وبتتحدث على طول لكل اللي داخلين':'📱 ترتيب صاحب الدوري المحفوظ؛ أول ما السيرفر يتربط نقط كل واحد هتسمع هنا على طول بصورته واسمه'}</p>
+        <p class="note">🌐 النقط دي حية وبتتحدث على طول لكل اللي داخلين بصورهم وأسمائهم</p>
         <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
         ${people.map((m,i)=>`<tr><td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${(currentProfile.claimedParticipant&&m.name===currentProfile.claimedParticipant)||(currentProfile.name&&m.name===currentProfile.name)?' ⭐':''}</span></td><td><b>${m.pts}</b></td></tr>`).join('')}</table></div>`;
       return classic+cafccH2hHtml(c,s)+leaguesHtmlInner(c,s,myPts);
