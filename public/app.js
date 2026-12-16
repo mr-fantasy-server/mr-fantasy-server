@@ -426,6 +426,7 @@ function connectEvents(){
     if(typeof document!=='undefined'&&document.hidden)return;
     if(!currentUser||!apiBase()){stopLeaguePolling();return;}
     refreshServerLeague(true);
+    refreshCafccLive(false);
     if(tab==='challenges')refreshChallengeLeague(true);
   },15000);
 }
@@ -553,7 +554,7 @@ function applyUserData(c){
   const u=c.userData;
   c.players.forEach(p=>{
     if(u.prices&&u.prices[p.id]!=null)p.price=u.prices[p.id];
-    if(u.points&&u.points[p.id]!=null)p.points=u.points[p.id];
+    if(u.points&&u.points[p.id]!=null){p.points=u.points[p.id];p.basePoints=u.points[p.id];}
     if(u.gwPoints&&u.gwPoints[p.id]!=null)p.userGwPoints=u.gwPoints[p.id];
   });
 }
@@ -561,31 +562,132 @@ function applyUserData(c){
    stats: {goals,assists,cleanSheet,minutes,yellow,secondYellow,red,
    penMiss,penSave,penConceded,ownGoal,saves,pass90,recoveries,
    duelsWon,shots,dribbles,ratingRank,goalsConceded,errorLeadingGoal} */
-function cafccMatchPoints(p,st={}){
-  const pos=p.pos;let pts=0;
-  pts+=(st.goals||0)*({1:10,2:6,3:5,4:4}[pos]);
-  pts+=(st.assists||0)*({1:6,2:5,3:4,4:3}[pos]);
+/* Per-line breakdown of a Confederation player's round points, exactly
+   per the owner's rules: [{label, pts}] e.g. نقطتين لعب 90 دقيقة،
+   5 نقاط هدف. cafccMatchPoints is the sum of these lines. */
+function cafccPointsBreakdown(p,st={}){
+  const pos=p.pos,lines=[];
+  const add=(label,pts)=>{if(pts)lines.push({label,pts});};
   const mins=st.minutes||0;
-  if(st.cleanSheet&&mins>=60)pts+=({1:3,2:2,3:1,4:0}[pos]);
-  if(st.secondYellow)pts-=3;else if(st.yellow)pts-=1;
-  if(st.red&&!st.secondYellow)pts-=3;
-  pts-=(st.penMiss||0)*2;
-  pts+=(st.penSave||0)*5;
-  pts-=(st.penConceded||0)*1;
-  pts-=(st.ownGoal||0)*2;
-  pts+=Math.floor((st.saves||0)/3);
-  if(st.pass90)pts+=1;
-  pts+=Math.floor((st.recoveries||0)/3);
-  pts+=Math.floor((st.duelsWon||0)/3);
-  pts+=Math.floor((st.shots||0)/3);
-  pts+=Math.floor((st.dribbles||0)/3);
-  if(st.ratingRank===1)pts+=3;else if(st.ratingRank===2)pts+=2;else if(st.ratingRank===3)pts+=1;
-  if(mins>=90)pts+=2;else if(mins>=60)pts+=1;
-  if(pos===1)pts-=(st.goalsConceded||0)*1;
-  pts-=(st.errorLeadingGoal||0)*1;
-  return pts;
+  if(mins>=90)add('لعب 90 دقيقة',2);else if(mins>=60)add('لعب 60 دقيقة',1);
+  else if(mins>0)add('لعب '+mins+' دقيقة',0);
+  add((st.goals||0)>1?st.goals+' أهداف':'هدف',(st.goals||0)*({1:10,2:6,3:5,4:4}[pos]));
+  add((st.assists||0)>1?st.assists+' أسيست':'أسيست',(st.assists||0)*({1:6,2:5,3:4,4:3}[pos]));
+  if(st.cleanSheet&&mins>=60)add('شباك نظيفة',({1:3,2:2,3:1,4:0}[pos]));
+  if(st.secondYellow)add('بطاقة صفراء ثانية',-3);
+  else if(st.yellow)add('بطاقة صفراء',-1);
+  if(st.red&&!st.secondYellow)add('بطاقة حمراء',-3);
+  add('تضييع ضربة جزاء',-(st.penMiss||0)*2);
+  add('تصدي لضربة جزاء',(st.penSave||0)*5);
+  add('تسبب في ضربة جزاء',-(st.penConceded||0));
+  add('هدف عكسي',-(st.ownGoal||0)*2);
+  if(st.saves)add(st.saves+' تصديات',Math.floor(st.saves/3));
+  if(st.pass90)add('نسبة تمرير 90%',1);
+  if(st.recoveries)add(st.recoveries+' كرات مستردة',Math.floor(st.recoveries/3));
+  if(st.duelsWon)add(st.duelsWon+' مواجهات مكسوبة',Math.floor(st.duelsWon/3));
+  if(st.shots)add(st.shots+' تسديدات',Math.floor(st.shots/3));
+  if(st.dribbles)add(st.dribbles+' مراوغات',Math.floor(st.dribbles/3));
+  if(st.ratingRank===1)add('أعلى تقييم في المباراة',3);
+  else if(st.ratingRank===2)add('ثاني أعلى تقييم',2);
+  else if(st.ratingRank===3)add('ثالث أعلى تقييم',1);
+  if(pos===1&&st.goalsConceded)add('تلقي '+st.goalsConceded+' هدف',-st.goalsConceded);
+  add('خطأ أدى إلى هدف',-(st.errorLeadingGoal||0));
+  return lines;
 }
+function cafccMatchPoints(p,st={}){
+  return cafccPointsBreakdown(p,st).reduce((a,l)=>a+l.pts,0);
+}
+window.cafccPointsBreakdown=cafccPointsBreakdown;
 window.cafccMatchPoints=cafccMatchPoints;
+/* ---------- live Confederation stats (FotMob via our server) ----------
+   Easy confirmed stats only: goals, assists, clean sheet, cards,
+   minutes, saves, own goal, penalty missed/saved. The server feed
+   covers rounds from GW3 on; the owner's GW1+GW2 totals stay as
+   p.basePoints and live round points are added on top, never
+   double-counted. Not live: penalty conceded, own-goal assist,
+   penalty-won assist, error leading to goal, pass %, recoveries,
+   duels, shots, dribbles, rating rank. */
+const CAFCC_FOTMOB_TEAMS={
+  'al ahly':'10207','al ahly sc':'10207','raja casablanca':'8618',
+  'as far':'21801','as far rabat':'21801','far rabat':'21801',
+  'azam':'131551','azam fc':'131551','al ahli tripoli':'18827',
+  'durban city':'22348','cr belouizdad':'20853','belouizdad':'20853',
+  'maniema union':'22429','as maniema union':'22429',
+  'red arrows':'8062','singida black stars':'131549','singida':'131549',
+  'usm alger':'7517','cs sfaxien':'8380','sfaxien':'8380',
+  'real bamako':'21800','as real bamako':'21800',
+  'black bulls':'22425','black bulls maputo':'22425',
+  'associacao black bulls':'22425','primeiro de agosto':'19159',
+  '1 de agosto':'19159','cd primeiro de agosto':'19159',
+  'asko kara':'21806','asc kara':'21806','asko de kara':'21806'};
+function cafccNormName(s){
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .toLowerCase().replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim();
+}
+function cafccNameScore(a,b){
+  if(!a||!b)return 0;
+  if(a===b)return 100;
+  const ta=a.split(' '),tb=b.split(' ');
+  const lastA=ta[ta.length-1],lastB=tb[tb.length-1];
+  if(ta.every(t=>tb.includes(t))||tb.every(t=>ta.includes(t)))return 90;
+  if(lastA===lastB&&ta[0][0]===tb[0][0])return 80;
+  if(lastA===lastB&&lastA.length>3)return 70;
+  return 0;
+}
+function cafccMatchPlayer(c,feedPlayer){
+  const teamId=CAFCC_FOTMOB_TEAMS[cafccNormName(feedPlayer.teamName)]||null;
+  const target=cafccNormName(feedPlayer.name);
+  let best=null,bestScore=0;
+  for(const p of c.players){
+    if(teamId&&p.team!==teamId)continue;
+    const latin=cafccNormName(p.latinName||((p.full||'').match(/\(([^)]+)\)/)||[])[1]||'');
+    if(!latin)continue;
+    const score=cafccNameScore(latin,target);
+    if(score>bestScore){bestScore=score;best=p;}
+  }
+  return bestScore>=70?best:null;
+}
+let cafccLiveAt=0,cafccLiveBusy=false;
+async function refreshCafccLive(force){
+  const c=DATA.competitions.find(x=>x.id==='cafcc');
+  if(!c||cafccLiveBusy||!apiBase())return;
+  if(!force&&Date.now()-cafccLiveAt<40000)return;
+  cafccLiveBusy=true;cafccLiveAt=Date.now();
+  try{
+    const data=await apiFetch('/cafcc/live');
+    if(!data||!data.ok||!Array.isArray(data.players)||!data.matches||!data.matches.length)return;
+    const round=data.currentRound||3;
+    if(round<3)return;
+    c.gw=round;c.liveUpdatedAt=data.updatedAt;c.liveMatches=data.matches;
+    const unmatched=[];
+    const seen=new Set();
+    for(const fp of data.players){
+      const p=cafccMatchPlayer(c,fp);
+      if(!p){unmatched.push(fp.name+' ('+fp.teamName+')');continue;}
+      seen.add(p.id);
+      let liveTotal=0;
+      for(const [r,st] of Object.entries(fp.rounds||{}))
+        if(+r>=3)liveTotal+=cafccMatchPoints(p,st);
+      const cur=(fp.rounds||{})[round]||null;
+      p.matchStats=cur;
+      p.liveGwPoints=cur?cafccMatchPoints(p,cur):0;
+      p.points=(p.basePoints!=null?p.basePoints:p.points)+liveTotal;
+      p.gwGoals=cur?cur.goals||0:0;
+      p.gwAssists=cur?cur.assists||0:0;
+    }
+    /* Round is under way: anyone not in the feed scored 0 this round
+       (did not play), instead of keeping last round's points. */
+    for(const p of c.players){
+      if(seen.has(p.id))continue;
+      p.matchStats=null;p.liveGwPoints=0;p.gwGoals=0;p.gwAssists=0;
+      if(p.basePoints!=null)p.points=p.basePoints;
+    }
+    window.__cafccUnmatched=unmatched;
+    if(compId==='cafcc'){queuePointsSync();render();}
+  }catch(e){/* feed down: keep owner's base points, retry next poll */}
+  cafccLiveBusy=false;
+}
+window.refreshCafccLive=refreshCafccLive;
 function cafccDefaults(){
   return {phase:'groups',
     tripleGroups:{usesLeft:1,active:false},
@@ -781,6 +883,7 @@ function oppLabel(c,p){
 function gwPoints(c,p){
   if(c.id==='epl')return p.gwPoints||0;
   if(isCafcc(c)){
+    if(p.liveGwPoints!=null)return p.liveGwPoints;
     if(p.userGwPoints!=null)return p.userGwPoints;
     if(p.matchStats)return cafccMatchPoints(p,p.matchStats);
   }
@@ -1042,10 +1145,20 @@ window.playerTap=function(id,mode){
   }else{
     actions=`<div class="flex mt"><button class="btn small" onclick="profile('${id}')">${t().profile}</button></div>`;
   }
+  let breakdown='';
+  if(mode==='points'&&isCafcc(c)){
+    const lines=p.matchStats?cafccPointsBreakdown(p,p.matchStats):(Array.isArray(p.pointsBreakdown)?p.pointsBreakdown:[]);
+    const total=gwPoints(c,p);
+    breakdown='<h4>تفصيل نقط الجولة</h4>'+(lines.length?
+      lines.map(l=>`<div class="flex" style="justify-content:space-between"><span>${esc(l.label)}</span><b>${l.pts>0?'+':''}${l.pts}</b></div>`).join('')+
+      `<div class="flex" style="justify-content:space-between;border-top:1px solid var(--line,#444);margin-top:6px;padding-top:6px"><b>المجموع</b><b>${total}</b></div>`
+      :`<p class="note">نقط الجولة دي ${total}، وتفصيلها بالإحصائيات هيظهر أول ما توصل إحصائيات الماتش.</p>`);
+    if(lines.length)breakdown+='<p class="note">النقط الحية من الإحصائيات السهلة المؤكدة بس: أهداف وأسيست وكلين شيت وبطاقات ودقائق وتصديات وهدف عكسي وضربة جزاء ضائعة أو متصدى لها.</p>';
+  }
   openSheet(`<h3>${esc(p.full)}</h3><div class="flex"><div style="width:110px">${cardHtml(c,p,{state:s,showPrice:true})}</div>
     <div><p>${esc(teamOf(c,p.team).name)} · ${t().pos[p.pos]}</p>
     <p>${t().pointsLbl}: <b>${p.points}</b>${isCafcc(c)&&p.gw1Points!=null?` <span class="note">(الجولة الأولى ${p.gw1Points}${p.gw2Points!=null?' · الجولة التانية '+p.gw2Points:''})</span>`:''} · ${t().goals}: ${p.goals} · ${t().assists}: ${p.assists}</p>
-    ${p.news?`<p class="note">${esc(p.news)}</p>`:''}</div></div>${actions}`);
+    ${p.news?`<p class="note">${esc(p.news)}</p>`:''}</div></div>${breakdown}${actions}`);
 };
 window.setCaptain=function(id){const c=comp(),s=getState(c);if(!s.xi.includes(id)){toast('الكابتن من الأساسيين بس');return;}if(cafccLocked(c,s)){toast('عدى آخر موعد، الكابتن ماينفعش يتغير');return;}if(s.vice===id)s.vice=s.captain;s.captain=id;saveState(s);closeSheet();render();toast('© '+playerOf(c,id).name);};
 window.setVice=function(id){const c=comp(),s=getState(c);if(!s.xi.includes(id)){toast('نائب الكابتن من الأساسيين بس');return;}if(cafccLocked(c,s)){toast('عدى آخر موعد لتغيير التشكيلة');return;}if(s.captain===id)s.captain=s.vice;s.vice=id;saveState(s);closeSheet();render();toast('Ⓥ '+playerOf(c,id).name);};
@@ -1875,6 +1988,7 @@ async function refreshData(manual){
       }));
     }
     DATA.generatedAt=new Date().toISOString();
+    if(c.id==='cafcc')refreshCafccLive(true);
     queuePointsSync();flushSync();
     if(manual)toast(t().refreshOk);
     render();
