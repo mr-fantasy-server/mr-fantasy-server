@@ -751,15 +751,82 @@ function cafccRulesHtml(){
   <b>الإضافة:</b> مرتين، تختار 5 لاعبين بدل 3 من نفس الفريق، وبعدها ترجع تشكيلتك</p>`;
 }
 window.showCafccRules=function(){openSheet(cafccRulesHtml());};
+function cafccCountdownText(d){
+  if(!d)return '—';
+  let ms=d.deadline.getTime()-Date.now();
+  if(d.locked)return 'الجولة شغالة والتبديلات مقفولة';
+  if(ms<=0)return 'الديدلاين قفل';
+  const days=Math.floor(ms/86400e3);ms-=days*86400e3;
+  const h=Math.floor(ms/3600e3);ms-=h*3600e3;
+  const m=Math.floor(ms/60e3);const sec=Math.floor((ms-m*60e3)/1000);
+  return (days?days+' يوم و':'')+h+' ساعة و'+m+' دقيقة و'+sec+' ثانية';
+}
+let cafccCountdownTimer=null;
+function cafccStartCountdown(){
+  if(cafccCountdownTimer||typeof setInterval==='undefined')return;
+  cafccCountdownTimer=setInterval(()=>{
+    const el=document.getElementById('cafccCountdown');
+    if(el){const c=DATA.competitions.find(x=>x.id==='cafcc');el.textContent=cafccCountdownText(cafccDeadline(c));}
+    cafccCheckDeadlineNotice();
+  },1000);
+}
+function cafccNoticeKey(d){return 'mf-cafcc-deadline-notice-'+d.deadline.getTime();}
+function cafccNoticeDue(d){
+  if(!d||d.locked)return false;
+  const noticeAt=d.deadline.getTime()-86400e3;
+  return Date.now()>=noticeAt&&Date.now()<d.deadline.getTime();
+}
+async function cafccShowDeadlineNotice(d){
+  const title='⏰ ديدلاين الكونفدرالية بكرة';
+  const body='فاضل يوم على قفل التبديلات. دخّل تشكيلتك واختار الكابتن قبل ليلة أول ماتش، عشان مفيش تبديل والجولة شغالة.';
+  try{
+    if(window.Android&&Android.showDeadlineNotification){Android.showDeadlineNotification(title,body);return true;}
+    if('serviceWorker' in navigator&&typeof Notification!=='undefined'&&Notification.permission==='granted'){
+      const reg=await navigator.serviceWorker.ready;
+      await reg.showNotification(title,{body,icon:'/icon.jpg',tag:'cafcc-deadline'});
+      return true;
+    }
+    if(typeof Notification!=='undefined'&&Notification.permission==='granted'){new Notification(title,{body,icon:'/icon.jpg'});return true;}
+  }catch(e){}
+  return false;
+}
+async function cafccCheckDeadlineNotice(){
+  const c=DATA.competitions.find(x=>x.id==='cafcc');if(!c)return;
+  const d=cafccDeadline(c);if(!cafccNoticeDue(d))return;
+  const key=cafccNoticeKey(d);
+  if(localStorage.getItem(key))return;
+  if(await cafccShowDeadlineNotice(d))localStorage.setItem(key,'1');
+}
+window.enableCafccDeadlineNotice=async function(){
+  const c=DATA.competitions.find(x=>x.id==='cafcc');const d=cafccDeadline(c);
+  if(!d){toast('مفيش ديدلاين جاي');return;}
+  const noticeAt=d.deadline.getTime()-86400e3;
+  const title='⏰ ديدلاين الكونفدرالية بكرة';
+  const body='فاضل يوم على قفل التبديلات. دخّل تشكيلتك واختار الكابتن قبل ليلة أول ماتش، عشان مفيش تبديل والجولة شغالة.';
+  if(window.Android&&Android.scheduleDeadlineNotification){
+    Android.scheduleDeadlineNotification(noticeAt,title,body);
+    localStorage.setItem('mf-cafcc-notice-enabled','1');
+    toast('تمام، هيوصلك إشعار قبل الديدلاين بيوم');
+    render();return;
+  }
+  if(typeof Notification==='undefined'){toast('الإشعارات مش مدعومة هنا، العد التنازلي ظاهر قدامك');return;}
+  const perm=await Notification.requestPermission();
+  if(perm!=='granted'){toast('لازم تسمح بالإشعارات عشان يوصلك التنبيه');return;}
+  localStorage.setItem('mf-cafcc-notice-enabled','1');
+  toast('تمام، هيوصلك إشعار قبل الديدلاين بيوم');
+  cafccCheckDeadlineNotice();render();
+};
 function cafccBannerHtml(c,s){
   const d=cafccDeadline(c);
   const dl=d?d.deadline.toLocaleString('ar-EG',{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'—';
-  const awaiting=false;
+  cafccStartCountdown();
+  const noticeOn=localStorage.getItem('mf-cafcc-notice-enabled')==='1';
   return `<div class="panel"><h3>🏆 الكونفدرالية — قوانين خاصة</h3>
   <p class="note">البنش نص النقط مقربة لأعلى · 3 تغييرات كل جولة · 3 من كل فريق${ensureCafcc(s).addition.active?' (5 دلوقتي بخاصية الإضافة)':''}</p>
   <p class="note">⏰ آخر موعد لتغيير التشكيلة: <b>${dl}</b>${d&&d.locked?' · <span class="liveTag">مقفل دلوقتي</span>':''}</p>
-  ${awaiting?'<p class="note">الأسعار دي أسعار صاحب الدوري، والنقط لسه صفر لحد ما توصل نقط اللاعبين ونقط الناس.</p>':''}
-  <button class="btn gold small" onclick="showCafccRules()">📜 القوانين كاملة</button></div>`;
+  <p class="note">⏳ فاضل على الديدلاين: <b id="cafccCountdown">${cafccCountdownText(d)}</b></p>
+  <button class="btn gold small" onclick="showCafccRules()">📜 القوانين كاملة</button>
+  <button class="btn small" onclick="enableCafccDeadlineNotice()">${noticeOn?'🔔 إشعار الديدلاين شغال':'🔔 فعّل إشعار قبل الديدلاين بيوم'}</button></div>`;
 }
 function cafccChipsHtml(c,s){
   const cf=ensureCafcc(s);
