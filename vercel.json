@@ -106,6 +106,10 @@
     {
       "destination": "/api/index.js",
       "source": "/leagues/:path*"
+    },
+    {
+      "destination": "/api/index.js",
+      "source": "/cafcc/:path*"
     }
   ]
 }

@@ -7,6 +7,7 @@
    disk. Without DATABASE_URL it falls back to local SQLite (node:sqlite,
    Node >=22) for development/tests. No secrets in code: env vars only. */
 const http=require('http'),crypto=require('crypto'),fs=require('fs'),path=require('path');
+const cafccLive=require('./cafcc-live');
 
 const PORT=+(process.env.PORT||8787);
 const DATABASE_URL=process.env.DATABASE_URL||'';
@@ -412,6 +413,22 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='OPTIONS')return send(res,204,{});
     if(p==='/health'){await q('SELECT 1 AS ok');
       return send(res,200,{ok:true,service:'mr-fantasy',db:USE_PG?'postgres':'sqlite',time:now()});}
+    /* Live Confederation stats (ESPN caf.confed primary, FotMob
+       fallback; easy confirmed stats only, rounds from GW3 on;
+       owner's GW1+GW2 base is never touched). Public + cached 45s
+       in cafcc-live.js. ?matchId=<espn event id> parses one match
+       for verification against the owner's points
+       (&source=fotmob for a FotMob match id). */
+    if(p==='/cafcc/live'&&req.method==='GET'){
+      try{
+        const matchId=url.searchParams.get('matchId');
+        return send(res,200,matchId
+          ?await cafccLive.getMatch(matchId,url.searchParams.get('source'))
+          :await cafccLive.getLive());
+      }catch(e){
+        return send(res,502,{ok:false,error:'live stats unavailable: '+e.message});
+      }
+    }
     if(p==='/'&&req.method==='GET')
       return send(res,200,{ok:true,service:'Mr. Fantasy shared server',
         docs:'POST /auth/register {name,email,password,avatar?}'});
