@@ -110,6 +110,14 @@
     {
       "destination": "/api/index.js",
       "source": "/cafcc/:path*"
+    },
+    {
+      "destination": "/api/index.js",
+      "source": "/download/:path*"
+    },
+    {
+      "destination": "/api/index.js",
+      "source": "/admin/:path*"
     }
   ]
 }

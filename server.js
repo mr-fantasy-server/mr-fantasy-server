@@ -41,7 +41,10 @@ CREATE TABLE IF NOT EXISTS seed_people(
   claimed_at INTEGER);
 CREATE TABLE IF NOT EXISTS h2h_scores(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
-  updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));`;
+  updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));
+CREATE TABLE IF NOT EXISTS download_counter(
+  id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER);`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
 CREATE TABLE IF NOT EXISTS users(
@@ -69,7 +72,10 @@ CREATE TABLE IF NOT EXISTS seed_people(
   claimed_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS h2h_scores(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
-  updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));`;
+  updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));
+CREATE TABLE IF NOT EXISTS download_counter(
+  id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL DEFAULT 0,
+  updated_at DOUBLE PRECISION);`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
@@ -104,6 +110,12 @@ function envJson(name,fallback){
    touching the real 18 participants. Never set these in production. */
 const SEED_PEOPLE=envJson('SEED_PEOPLE_JSON',DEFAULT_SEED_PEOPLE);
 const CLAIM_CODE_HASHES=envJson('CLAIM_CODE_HASHES_JSON',DEFAULT_CLAIM_CODE_HASHES);
+/* Owner-only download/account statistics. Access is limited to the
+   account claimed as the league owner, the owner's private claim code
+   sent in a header (never in a URL), or an optional ADMIN_STATS_TOKEN
+   configured only in the hosting environment. */
+const ADMIN_PARTICIPANT_NAME=process.env.ADMIN_PARTICIPANT_NAME||'رينهو';
+const ADMIN_STATS_TOKEN=process.env.ADMIN_STATS_TOKEN||'';
 
 let pool=null,sqlite=null;
 function pgSql(sql){let i=0;return sql.replace(/\?/g,()=>'$'+(++i));}
@@ -271,6 +283,38 @@ function rateLimited(key){
   arr.push(t);hits.set(key,arr);
   return arr.length>20;
 }
+function secretEqual(a,b){
+  if(!a||!b)return false;
+  return crypto.timingSafeEqual(Buffer.from(sha(a),'hex'),Buffer.from(sha(b),'hex'));
+}
+async function isAdminRequest(req){
+  const adminToken=req.headers['x-admin-token']||'';
+  if(secretEqual(adminToken,ADMIN_STATS_TOKEN))return true;
+  const ownerClaimCode=req.headers['x-owner-claim-code']||'';
+  if(ownerClaimCode){
+    const row=await dbGet('SELECT claim_code_hash FROM seed_people WHERE name=?',
+      [ADMIN_PARTICIPANT_NAME]);
+    if(row&&secretEqual(claimCodeHash(ownerClaimCode),row.claim_code_hash))return true;
+  }
+  const user=await authUser(req);
+  if(!user)return false;
+  const claim=await claimForUser(user.id);
+  return !!claim&&claim.name===ADMIN_PARTICIPANT_NAME;
+}
+async function adminStats(){
+  const row=await dbGet(`SELECT
+    COALESCE((SELECT total FROM download_counter WHERE id=1),0) AS downloads,
+    (SELECT updated_at FROM download_counter WHERE id=1) AS downloads_updated_at,
+    (SELECT COUNT(*) FROM users) AS accounts,
+    (SELECT COUNT(*) FROM seed_people WHERE claimed_by IS NOT NULL) AS claimed_participants,
+    (SELECT COUNT(*) FROM seed_people) AS total_participants`);
+  const claimed=+row.claimed_participants||0,total=+row.total_participants||0;
+  return {ok:true,downloads:+row.downloads||0,accounts:+row.accounts||0,
+    claimedParticipants:claimed,totalParticipants:total,
+    unclaimedParticipants:Math.max(0,total-claimed),
+    downloadsUpdatedAt:row.downloads_updated_at==null?null:+row.downloads_updated_at,
+    updatedAt:now()};
+}
 /* SSE live updates */
 const listeners=new Set();
 function broadcast(type,data){
@@ -387,7 +431,7 @@ function send(res,code,obj){
   const body=JSON.stringify(obj);
   res.writeHead(code,{'Content-Type':'application/json; charset=utf-8',
     'Access-Control-Allow-Origin':'*',
-    'Access-Control-Allow-Headers':'Content-Type,Authorization',
+    'Access-Control-Allow-Headers':'Content-Type,Authorization,X-Admin-Token,X-Owner-Claim-Code',
     'Access-Control-Allow-Methods':'GET,POST,PUT,OPTIONS'});
   res.end(body);
 }
@@ -413,6 +457,29 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='OPTIONS')return send(res,204,{});
     if(p==='/health'){await q('SELECT 1 AS ok');
       return send(res,200,{ok:true,service:'mr-fantasy',db:USE_PG?'postgres':'sqlite',time:now()});}
+    /* Count every Android download-button click, then redirect to the
+       permanent APK file. A counter/database hiccup must never block
+       the actual download, so redirect even if incrementing fails. */
+    if(p==='/download/apk'&&req.method==='GET'){
+      try{
+        await dbRun(`INSERT INTO download_counter(id,total,updated_at) VALUES(1,1,?)
+          ON CONFLICT(id) DO UPDATE SET total=download_counter.total+1,
+          updated_at=excluded.updated_at`,[now()]);
+      }catch(e){console.error('download counter failed',e);}
+      res.writeHead(302,{Location:'/Mr-Fantasy.apk',
+        'Cache-Control':'no-store, max-age=0',
+        'Access-Control-Allow-Origin':'*'});
+      return res.end();
+    }
+    if(p==='/admin/stats'&&req.method==='GET'){
+      if(!(await isAdminRequest(req))){
+        if(rateLimited('admin-stats:'+req.socket.remoteAddress))
+          return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+        return send(res,403,{error:'الإحصائيات دي لصاحب الدوري بس'});
+      }
+      res.setHeader('Cache-Control','no-store');
+      return send(res,200,await adminStats());
+    }
     /* Live Confederation stats (ESPN caf.confed primary, FotMob
        fallback; easy confirmed stats only, rounds from GW3 on;
        owner's GW1+GW2 base is never touched). Public + cached 45s
