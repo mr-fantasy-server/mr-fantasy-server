@@ -1627,6 +1627,46 @@ function challengePickOk(ch,picks){
 function challengeComplete(ch,picks){
   return picks.length===CHALLENGE_SIZE&&challengePickOk(ch,picks);
 }
+/* Per-player deadline (owner's rule): a player's pick locks the moment
+   his first match in the challenge window kicks off. After that he can
+   neither be added nor removed/replaced; players whose match has not
+   started yet stay pickable even while the challenge is running. The
+   lock is by kickoff time from the fixture data, not by match state,
+   so it holds even if the live state has not refreshed yet. A player
+   with no fixture in the window has no kickoff to lock on (labelled
+   in the UI; he simply cannot score that week). */
+function challengeWindow(ch){
+  const start=challengeDate(ch.date),end=new Date(start);
+  end.setDate(end.getDate()+7);
+  return{start,end};
+}
+function challengeFixtureFor(ch,cc,p){
+  if(!cc||!p)return null;
+  const{start,end}=challengeWindow(ch);
+  const fx=(cc.fixtures||[]).filter(f=>(String(f.home)===String(p.team)||String(f.away)===String(p.team))
+    &&new Date(f.date)>=start&&new Date(f.date)<end)
+    .sort((a,b)=>new Date(a.date)-new Date(b.date));
+  return fx[0]||null;
+}
+function challengeKickoff(ch,e){
+  const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+  const f=challengeFixtureFor(ch,cc,p);
+  return f?new Date(f.date):null;
+}
+function challengeLocked(ch,e,now){
+  const k=challengeKickoff(ch,e);
+  return !!k&&(now?new Date(now):new Date())>=k;
+}
+function challengeKickoffLabel(ch,e){
+  const k=challengeKickoff(ch,e);if(!k)return '';
+  return k.toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,
+    {weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function challengeLockToast(ch,e){
+  const p=challengeEntryPlayer(e),ar=settings.lang==='ar';
+  toast(ar?`ممنوع البيع والشراء: ماتش ${p?p.name:''} بدأ (${challengeKickoffLabel(ch,e)})`
+          :`No buying or selling: ${p?p.name:''}'s match has started (${challengeKickoffLabel(ch,e)})`);
+}
 
 /* Event multiplier: a picked player who hits the week's event condition
    gets his round points multiplied. Stats come from whatever the app
@@ -1732,15 +1772,17 @@ function challengesHtml(c,s){
   const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
     `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
   ).join('');
-  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، والنقط اللي تحت كارت اللاعب دي نقط التحدي في الجولة دي بس، مش مجموع نقطته في الموسم.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); the points under a player's card are his challenge points this round only, not his season total.`;
+  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، والنقط اللي تحت كارت اللاعب دي نقط التحدي في الجولة دي بس، مش مجموع نقطته في الموسم. وممنوع البيع والشراء لأي لاعب بعد ما ماتشه يبدأ: ماينفعش تضيفه ولا تشيله، واللي ماتشه لسه ما بدأش تقدر تختاره عادي.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); the points under a player's card are his challenge points this round only, not his season total. Buying and selling a player is forbidden once his match kicks off: after that he can neither be added nor removed, while players whose match has not started yet stay pickable.`;
   const slot=i=>{
     const e=picks[i];
     if(!e)return phase==='ended'
       ?`<div class="pcard empty"><span class="plus">+</span></div>`
       :`<div class="pcard empty" onclick="challengePick()"><span class="plus">+</span><div class="opp" style="color:#fff">${ar?'اختار لاعب':'Pick a player'}</div></div>`;
     const cc=challengeEntryComp(e),p=challengeEntryPlayer(e),met=challengeEventMet(ch,p);
+    const locked=challengeLocked(ch,e),kick=challengeKickoffLabel(ch,e);
     return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(ch,e),pointsLabel:ar?'نقطة تحدي':'chal. pts',
-      badgeText:met?'×'+(ch.mult||2):'',subLabel:challengeCompName(cc),
+      badgeText:met?'×'+(ch.mult||2):'',
+      subLabel:challengeCompName(cc)+(locked?'':kick?' · ⏰ '+kick:(ar?' · مالوش ماتش في التحدي ده':' · no match this challenge')),
       onclick:phase==='ended'?'':`challengeTap('${e.comp}','${e.id}')`});
   };
   const pitch=`<div class="pitch chalPitch">${[[0,1],[2,3],[4,5]].map(row=>
@@ -1759,7 +1801,7 @@ function challengesHtml(c,s){
     <p class="chalBannerNote">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
   </div>
   <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${ar?'مجموع نقط التحدي':'Challenge points total'}: <b>${total}</b></p>
-  ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
+  ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}${picks.some(e=>challengeLocked(ch,e))?(ar?' · اللي ماتشه بدأ ممنوع بيعه':' · started players cannot be sold'):''}</p>`:'')}
   ${pitch}
   ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
   ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — 🌐 ${ar?'كل الدوريات':'All leagues'}</p>`:''}
@@ -1804,9 +1846,13 @@ window.filterChallenge=function(){
     }
   }
   pool.sort((a,b)=>sort==='price'?a.p.price-b.p.price:b.p.points-a.p.points);
-  listEl.innerHTML=pool.slice(0,60).map(({cc,p})=>
-    `<button class="listitem" onclick="challengeAdd('${cc.id}','${p.id}')">${photoHtml(cc,p,'list')}
-    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]}</span></span><b>${settings.lang==='ar'?'المجموع':'Total'} ${p.points}</b></button>`).join('')
+  listEl.innerHTML=pool.slice(0,60).map(({cc,p})=>{
+    const e={comp:cc.id,id:p.id},locked=challengeLocked(ctx.ch,e),kick=challengeKickoffLabel(ctx.ch,e);
+    const ar=settings.lang==='ar';
+    const when=locked?(ar?'ماتشه بدأ ':'started ')+kick
+      :kick?'⏰ '+kick:(ar?'مالوش ماتش في التحدي ده':'no match this challenge');
+    return `<button class="listitem" ${locked?'disabled style="opacity:.45"':''} onclick="challengeAdd('${cc.id}','${p.id}')">${photoHtml(cc,p,'list')}
+    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]} · ${esc(when)}</span></span><b>${ar?'المجموع':'Total'} ${p.points}</b></button>`;}).join('')
     ||'<p class="note">—</p>';
 };
 function saveChallenge(ctx,picks){
@@ -1822,6 +1868,7 @@ window.challengeAdd=function(compId,id){
   const ctx=challengeContext();
   if(ctx.phase==='ended')return;
   const entry={comp:compId,id};
+  if(challengeLocked(ctx.ch,entry)){challengeLockToast(ctx.ch,entry);return;}
   if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.some(e=>e.comp===compId&&e.id===id))return;
   if(!challengePickOk(ctx.ch,[...ctx.picks,entry])){toast('📌 '+challengeRuleText(ctx.ch));return;}
   saveChallenge(ctx,[...ctx.picks,entry]);
@@ -1829,10 +1876,17 @@ window.challengeAdd=function(compId,id){
 };
 window.challengeClear=function(){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
-  saveChallenge(ctx,[]);
+  const kept=ctx.picks.filter(e=>challengeLocked(ctx.ch,e));
+  if(kept.length&&kept.length===ctx.picks.length){challengeLockToast(ctx.ch,kept[0]);return;}
+  saveChallenge(ctx,kept);
+  if(kept.length)toast(settings.lang==='ar'?`فضل ${kept.length} لاعب عشان ماتشه بدأ وممنوع بيعه`:`${kept.length} player(s) kept — their match already started and they cannot be sold`);
 };
 window.challengeTap=function(compId,id){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
+  const entry={comp:compId,id};
+  if(ctx.picks.some(e=>e.comp===compId&&e.id===id)&&challengeLocked(ctx.ch,entry)){
+    challengeLockToast(ctx.ch,entry);return;
+  }
   saveChallenge(ctx,ctx.picks.filter(e=>!(e.comp===compId&&e.id===id)));
 };
 /* ---------- leagues ---------- */
