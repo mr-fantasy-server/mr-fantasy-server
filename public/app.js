@@ -1001,7 +1001,7 @@ function cardHtml(c,p,opts={}){
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
     <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
-    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:gwPoints(c,p)} ${t().pts}</div>`:''}
+    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:gwPoints(c,p)} ${opts.pointsLabel||t().pts}</div>`:''}
   </div>`;
 }
 function pitchHtml(c,s,mode){
@@ -1522,28 +1522,28 @@ window.confirmTransfers=function(){
    filter sheet opens (league + search), tap a player to remove him. */
 const CHALLENGE_SIZE=6;
 const CHALLENGE_SCHEDULE=[
- {date:'2026-12-21',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
- {date:'2026-12-28',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
- {date:'2027-01-04',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
- {date:'2027-01-11',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
- {date:'2027-01-18',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
- {date:'2027-01-25',ar:'رأسية قاتلة',en:'Killer Header',event:'headerGoal',mult:2,ruleAr:'أي لاعب يجيب هدف بالرأس، نقاطه تتضرب في 2',ruleEn:'Any player who scores a header gets his points doubled (×2)'},
- {date:'2027-02-01',ar:'نجم الماتش',en:'Man of the Match',event:'topRating',mult:2,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه، نقاطه تتضرب في 2',ruleEn:'Any player with the highest rating in his match gets his points doubled (×2)'},
- {date:'2027-02-08',ar:'ماكينة الاسترجاع',en:'Recovery Machine',event:'recoveries6',mult:2,ruleAr:'أي لاعب يسترجع الكرة 6 مرات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 6+ ball recoveries gets his points doubled (×2)'},
- {date:'2027-02-15',ar:'المفتاح',en:'The Key',event:'keyPasses5',mult:2,ruleAr:'أي لاعب يعمل 5 تمريرات مفتاحية أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ key passes gets his points doubled (×2)'},
- {date:'2027-02-22',ar:'الثنائية',en:'The Brace',event:'goals2',mult:2,ruleAr:'أي لاعب يجيب هدفين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player who scores 2 goals gets his points doubled (×2)'},
- {date:'2027-03-01',ar:'تسعين دقيقة صمود',en:'90 Minutes of Steel',event:'cs90',mult:2,ruleAr:'أي لاعب يلعب 90 دقيقة ويطلع بكلين شيت، نقاطه تتضرب في 2',ruleEn:'Any player who plays 90 minutes with a clean sheet gets his points doubled (×2)'},
- {date:'2027-03-08',ar:'المراوغ',en:'The Dribbler',event:'dribbles3',mult:2,ruleAr:'أي لاعب يعمل 3 مراوغات ناجحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3+ successful dribbles gets his points doubled (×2)'},
- {date:'2027-03-15',ar:'هدف وأسيست',en:'Goal and Assist',event:'goalAssist',mult:2,ruleAr:'أي لاعب يجيب هدف ويعمل أسيست في نفس الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with a goal and an assist in the same match gets his points doubled (×2)'},
- {date:'2027-03-22',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
- {date:'2027-03-29',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
- {date:'2027-04-05',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
- {date:'2027-04-12',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
- {date:'2027-04-19',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
- {date:'2027-04-26',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
- {date:'2027-05-03',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
- {date:'2027-05-10',ar:'هاتريك المساهمات',en:'Contribution Hat-trick',event:'contrib3',mult:3,ruleAr:'أي لاعب يساهم في 3 أهداف أو أكتر (أهداف + أسيستات)، نقاطه تتضرب في 3',ruleEn:'Any player with 3+ goal contributions gets his points tripled (×3)'},
- {date:'2027-05-17',ar:'نجم الحسم',en:'Decider Star',event:'topRatingContrib',mult:3,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه ويساهم بهدف أو أسيست، نقاطه تتضرب في 3',ruleEn:'Any player with the top match rating and a goal or assist gets his points tripled (×3)'},
+ {date:'2026-12-18',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
+ {date:'2026-12-25',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-01-01',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
+ {date:'2027-01-08',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
+ {date:'2027-01-15',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
+ {date:'2027-01-22',ar:'رأسية قاتلة',en:'Killer Header',event:'headerGoal',mult:2,ruleAr:'أي لاعب يجيب هدف بالرأس، نقاطه تتضرب في 2',ruleEn:'Any player who scores a header gets his points doubled (×2)'},
+ {date:'2027-01-29',ar:'نجم الماتش',en:'Man of the Match',event:'topRating',mult:2,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه، نقاطه تتضرب في 2',ruleEn:'Any player with the highest rating in his match gets his points doubled (×2)'},
+ {date:'2027-02-05',ar:'ماكينة الاسترجاع',en:'Recovery Machine',event:'recoveries6',mult:2,ruleAr:'أي لاعب يسترجع الكرة 6 مرات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 6+ ball recoveries gets his points doubled (×2)'},
+ {date:'2027-02-12',ar:'المفتاح',en:'The Key',event:'keyPasses5',mult:2,ruleAr:'أي لاعب يعمل 5 تمريرات مفتاحية أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ key passes gets his points doubled (×2)'},
+ {date:'2027-02-19',ar:'الثنائية',en:'The Brace',event:'goals2',mult:2,ruleAr:'أي لاعب يجيب هدفين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player who scores 2 goals gets his points doubled (×2)'},
+ {date:'2027-02-26',ar:'تسعين دقيقة صمود',en:'90 Minutes of Steel',event:'cs90',mult:2,ruleAr:'أي لاعب يلعب 90 دقيقة ويطلع بكلين شيت، نقاطه تتضرب في 2',ruleEn:'Any player who plays 90 minutes with a clean sheet gets his points doubled (×2)'},
+ {date:'2027-03-05',ar:'المراوغ',en:'The Dribbler',event:'dribbles3',mult:2,ruleAr:'أي لاعب يعمل 3 مراوغات ناجحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3+ successful dribbles gets his points doubled (×2)'},
+ {date:'2027-03-12',ar:'هدف وأسيست',en:'Goal and Assist',event:'goalAssist',mult:2,ruleAr:'أي لاعب يجيب هدف ويعمل أسيست في نفس الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with a goal and an assist in the same match gets his points doubled (×2)'},
+ {date:'2027-03-19',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
+ {date:'2027-03-26',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
+ {date:'2027-04-02',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
+ {date:'2027-04-09',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-04-16',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
+ {date:'2027-04-23',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
+ {date:'2027-04-30',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
+ {date:'2027-05-07',ar:'هاتريك المساهمات',en:'Contribution Hat-trick',event:'contrib3',mult:3,ruleAr:'أي لاعب يساهم في 3 أهداف أو أكتر (أهداف + أسيستات)، نقاطه تتضرب في 3',ruleEn:'Any player with 3+ goal contributions gets his points tripled (×3)'},
+ {date:'2027-05-14',ar:'نجم الحسم',en:'Decider Star',event:'topRatingContrib',mult:3,ruleAr:'أي لاعب ياخد أعلى تقييم في ماتشه ويساهم بهدف أو أسيست، نقاطه تتضرب في 3',ruleEn:'Any player with the top match rating and a goal or assist gets his points tripled (×3)'},
 ];
 function challengeDate(ds){const[a,b,c]=ds.split('-').map(Number);return new Date(a,b-1,c);}
 function currentChallenge(now){
@@ -1580,6 +1580,15 @@ function loadChallengeStore(cur){
     }
   }
   if(!store.history||typeof store.history!=='object')store.history={};
+  /* Schedule moved Monday->Friday so a challenge covers the full match
+     round from its first match; migrate picks/history saved under the
+     old Monday date (+3 days) to the new Friday date. */
+  const remapWeek=ds=>{if(!ds||CHALLENGE_SCHEDULE.some(x=>x.date===ds))return ds;
+    const d=challengeDate(ds);d.setDate(d.getDate()-3);
+    const nd=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    return CHALLENGE_SCHEDULE.some(x=>x.date===nd)?nd:ds;};
+  store.week=remapWeek(store.week);
+  store.history=Object.fromEntries(Object.entries(store.history).map(([k,v])=>[remapWeek(k),v]));
   store.picks=Array.isArray(store.picks)?store.picks:[];
   return store;
 }
@@ -1605,6 +1614,11 @@ function challengeTitle(ch){return settings.lang==='ar'?ch.ar:ch.en;}
 function challengeCompName(cc){return cc['name_'+settings.lang]||cc.name_en;}
 function challengeDateLabel(ds){
   return challengeDate(ds).toLocaleDateString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'numeric'});
+}
+function challengeRangeLabel(ch){
+  const end=challengeDate(ch.date);end.setDate(end.getDate()+6);
+  const f=d=>d.toLocaleDateString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'numeric'});
+  return f(challengeDate(ch.date))+' – '+f(end);
 }
 function challengePickOk(ch,picks){
   const keys=picks.map(e=>e.comp+':'+e.id);
@@ -1660,6 +1674,8 @@ function challengeEntryPlayer(e){const cc=challengeEntryComp(e);return cc?player
 function challengePlayerPoints(ch,e){
   const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
   if(!cc||!p)return 0;
+  const today=new Date();today.setHours(0,0,0,0);
+  if(today<challengeDate(ch.date))return 0; /* not started: no challenge points yet */
   const base=gwPoints(cc,p);
   return challengeEventMet(ch,p)?base*(ch.mult||2):base;
 }
@@ -1714,16 +1730,16 @@ function challengesHtml(c,s){
   refreshChallengeLeague(false);
   const ar=settings.lang==='ar';
   const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
-    `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeDateLabel(x.date)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
+    `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
   ).join('');
-  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}.`;
+  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، والنقط اللي تحت كارت اللاعب دي نقط التحدي في الجولة دي بس، مش مجموع نقطته في الموسم.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); the points under a player's card are his challenge points this round only, not his season total.`;
   const slot=i=>{
     const e=picks[i];
     if(!e)return phase==='ended'
       ?`<div class="pcard empty"><span class="plus">+</span></div>`
       :`<div class="pcard empty" onclick="challengePick()"><span class="plus">+</span><div class="opp" style="color:#fff">${ar?'اختار لاعب':'Pick a player'}</div></div>`;
     const cc=challengeEntryComp(e),p=challengeEntryPlayer(e),met=challengeEventMet(ch,p);
-    return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(ch,e),
+    return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(ch,e),pointsLabel:ar?'نقطة تحدي':'chal. pts',
       badgeText:met?'×'+(ch.mult||2):'',subLabel:challengeCompName(cc),
       onclick:phase==='ended'?'':`challengeTap('${e.comp}','${e.id}')`});
   };
@@ -1735,14 +1751,14 @@ function challengesHtml(c,s){
     <div class="chalBannerName">⚡ ${esc(challengeTitle(ch))}</div>
     <div class="chalChips">
       <span class="chalChip">🌐 ${ar?'كل الدوريات':'All leagues'}</span>
-      <span class="chalChip">📅 ${challengeDateLabel(ch.date)}</span>
+      <span class="chalChip">📅 ${challengeRangeLabel(ch)}</span>
       <span class="chalChip mult">×${ch.mult||2}</span>
     </div>
     <p class="chalBannerRule">${esc(challengeRuleText(ch))}</p>
     <p class="chalBannerHow">${esc(how)}</p>
     <p class="chalBannerNote">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
   </div>
-  <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${t().total}: <b>${total}</b></p>
+  <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${ar?'مجموع نقط التحدي':'Challenge points total'}: <b>${total}</b></p>
   ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}</p>`:'')}
   ${pitch}
   ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
@@ -1790,7 +1806,7 @@ window.filterChallenge=function(){
   pool.sort((a,b)=>sort==='price'?a.p.price-b.p.price:b.p.points-a.p.points);
   listEl.innerHTML=pool.slice(0,60).map(({cc,p})=>
     `<button class="listitem" onclick="challengeAdd('${cc.id}','${p.id}')">${photoHtml(cc,p,'list')}
-    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]}</span></span><b>${p.points}</b></button>`).join('')
+    <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]}</span></span><b>${settings.lang==='ar'?'المجموع':'Total'} ${p.points}</b></button>`).join('')
     ||'<p class="note">—</p>';
 };
 function saveChallenge(ctx,picks){
