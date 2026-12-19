@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS h2h_scores(
   updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));
 CREATE TABLE IF NOT EXISTS download_counter(
   id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS cafcc_manual(
+  id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL DEFAULT '{}',
   updated_at INTEGER);`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
@@ -75,6 +78,9 @@ CREATE TABLE IF NOT EXISTS h2h_scores(
   updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));
 CREATE TABLE IF NOT EXISTS download_counter(
   id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL DEFAULT 0,
+  updated_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS cafcc_manual(
+  id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL DEFAULT '{}',
   updated_at DOUBLE PRECISION);`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
@@ -301,6 +307,86 @@ async function isAdminRequest(req){
   const claim=await claimForUser(user.id);
   return !!claim&&claim.name===ADMIN_PARTICIPANT_NAME;
 }
+/* ---------- owner's manual Confederation stats (server-driven) ----------
+   The non-live scoring items (defensive contributions: recoveries /
+   duels, shots, dribbles, pass 90%, rating rank, penalty conceded,
+   error leading to goal, own-goal / penalty-won assists) are supplied
+   by the league owner each round. They are stored here in the database
+   and merged into GET /cafcc/live players[].rounds[round], in exactly
+   the stat fields the already-installed app (Android 3.7 / iPhone PWA)
+   scores and breaks down line by line. So a round update is one
+   owner-only POST to this server: no new APK, no app update, and the
+   points appear on the next poll (~15s in app, 45s live cache here
+   bypassed because the merge happens after the cached live feed).
+   Posting a round replaces that round's manual list wholesale, so
+   re-posting the same round is idempotent and corrections are safe. */
+const CAFCC_MANUAL_FIELDS=['recoveries','duelsWon','shots','dribbles',
+  'pass90','ratingRank','penConceded','errorLeadingGoal','assists'];
+async function cafccManualData(){
+  try{
+    const row=await dbGet('SELECT data,updated_at FROM cafcc_manual WHERE id=1');
+    if(!row)return {rounds:{},updatedAt:null};
+    const data=JSON.parse(row.data||'{}');
+    return {rounds:(data&&data.rounds)||{},
+      updatedAt:row.updated_at==null?null:+row.updated_at};
+  }catch(e){return {rounds:{},updatedAt:null};}
+}
+function cleanManualPlayers(list){
+  if(!Array.isArray(list)||list.length>600)return null;
+  const out=[];
+  for(const item of list){
+    if(!item||typeof item!=='object')return null;
+    const name=String(item.name||'').trim().slice(0,80);
+    const teamName=String(item.teamName||'').trim().slice(0,80);
+    if(!name||!teamName)return null;
+    const stats={};
+    for(const f of CAFCC_MANUAL_FIELDS){
+      const v=item.stats?item.stats[f]:null;
+      if(v==null)continue;
+      const n=+v;
+      if(!Number.isFinite(n)||n<0||n>200)return null;
+      if(f==='ratingRank'&&(!Number.isInteger(n)||n<1||n>3))return null;
+      if(f==='pass90')stats[f]=n?1:0;
+      else stats[f]=Math.round(n);
+    }
+    if(!Object.keys(stats).length)continue;
+    out.push({name,teamName,stats});
+  }
+  return out;
+}
+/* Merge manual stats into a live payload (mutates a copy of players).
+   Manual fields are disjoint from the ESPN easy stats except assists,
+   where a manual assist (own-goal / penalty-won) adds on top. A manual
+   player missing from the live feed is added so the app still scores
+   him; the app matches by latin name + team. */
+function mergeCafccManual(live,manual){
+  const rounds=(manual&&manual.rounds)||{};
+  const roundNums=Object.keys(rounds).map(Number).filter(r=>r>=3);
+  if(!roundNums.length)return live;
+  const players=(live.players||[]).map(p=>({...p,rounds:{...(p.rounds||{})}}));
+  const keyOf=(name,team)=>String(name||'').toLowerCase()+'|'+String(team||'').toLowerCase();
+  const byKey=new Map(players.map(p=>[keyOf(p.name,p.teamName),p]));
+  for(const r of roundNums){
+    for(const mp of rounds[r]||[]){
+      let rec=byKey.get(keyOf(mp.name,mp.teamName));
+      if(!rec){
+        rec={fotmobId:null,espnId:null,name:mp.name,teamId:null,
+          teamName:mp.teamName,rounds:{}};
+        players.push(rec);byKey.set(keyOf(mp.name,mp.teamName),rec);
+      }
+      const cur={...(rec.rounds[r]||{minutes:0,goals:0,assists:0,
+        cleanSheet:false,yellow:0,secondYellow:0,red:0,saves:0,ownGoal:0,
+        penMiss:0,penSave:0,goalsConceded:0})};
+      for(const [f,v] of Object.entries(mp.stats||{})){
+        if(f==='assists')cur.assists=(cur.assists||0)+v;
+        else cur[f]=v;
+      }
+      rec.rounds[r]=cur;
+    }
+  }
+  return {...live,players,manualUpdatedAt:manual.updatedAt||null,
+    manualRounds:roundNums.sort((a,b)=>a-b)};
+}
 async function adminStats(){
   const row=await dbGet(`SELECT
     COALESCE((SELECT total FROM download_counter WHERE id=1),0) AS downloads,
@@ -480,6 +566,36 @@ const server=http.createServer(async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
       return send(res,200,await adminStats());
     }
+    /* Owner's manual Confederation stats for a round (defensive
+       contributions etc.): stored in the DB and merged into
+       /cafcc/live, so installed apps pick them up with no update. */
+    if(p==='/cafcc/manual'&&req.method==='GET'){
+      res.setHeader('Cache-Control','no-store');
+      return send(res,200,{ok:true,...await cafccManualData()});
+    }
+    if(p==='/admin/cafcc/manual'&&req.method==='POST'){
+      if(!(await isAdminRequest(req))){
+        if(rateLimited('admin-manual:'+req.socket.remoteAddress))
+          return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+        return send(res,403,{error:'تحديث نقط الكونفدرالية لصاحب الدوري بس'});
+      }
+      const b=await readBody(req);
+      const round=+b.round;
+      if(!Number.isInteger(round)||round<3||round>40)
+        return send(res,400,{error:'رقم الجولة غلط'});
+      const players=cleanManualPlayers(b.players);
+      if(!players)return send(res,400,{error:'بيانات اللاعبين مش مظبوطة'});
+      const manual=await cafccManualData();
+      manual.rounds[round]=players;
+      await dbRun(`INSERT INTO cafcc_manual(id,data,updated_at) VALUES(1,?,?)
+        ON CONFLICT(id) DO UPDATE SET data=excluded.data,
+        updated_at=excluded.updated_at`,
+        [JSON.stringify({rounds:manual.rounds}),now()]);
+      broadcast('people',{compId:'cafcc'});
+      return send(res,200,{ok:true,round,players:players.length,
+        rounds:Object.keys(manual.rounds).map(Number).sort((a,b)=>a-b),
+        updatedAt:now()});
+    }
     /* Live Confederation stats (ESPN caf.confed primary, FotMob
        fallback; easy confirmed stats only, rounds from GW3 on;
        owner's GW1+GW2 base is never touched). Public + cached 45s
@@ -489,9 +605,10 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/cafcc/live'&&req.method==='GET'){
       try{
         const matchId=url.searchParams.get('matchId');
-        return send(res,200,matchId
-          ?await cafccLive.getMatch(matchId,url.searchParams.get('source'))
-          :await cafccLive.getLive());
+        if(matchId)return send(res,200,
+          await cafccLive.getMatch(matchId,url.searchParams.get('source')));
+        const live=await cafccLive.getLive();
+        return send(res,200,mergeCafccManual(live,await cafccManualData()));
       }catch(e){
         return send(res,502,{ok:false,error:'live stats unavailable: '+e.message});
       }
@@ -740,4 +857,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,handler:(req,res)=>server.emit('request',req,res)};
