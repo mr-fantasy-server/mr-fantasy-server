@@ -305,6 +305,29 @@ nav button.locked{opacity:.45}
 .chalPitch .row{justify-content:center;gap:18px}
 .chalPitch .pcard{width:36%;max-width:152px;min-width:104px}
 .chalPitch .pcard.empty{min-height:150px}
+
+/* ---- participant view + prettier challenges (no points under players) ---- */
+.personRow{cursor:pointer}
+.personRow:hover,.personRow:active{background:rgba(242,201,76,.14)}
+.viewHint{opacity:.55;font-size:12px}
+.chalBanner{background:radial-gradient(120% 160% at 50% -20%,rgba(242,201,76,.55),rgba(168,85,247,.35) 45%,rgba(4,40,24,.92) 100%);border:1px solid rgba(242,201,76,.9);border-radius:22px;padding:20px 16px 14px;box-shadow:0 14px 34px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.25)}
+.chalBannerName{font-size:30px;text-shadow:0 3px 14px rgba(0,0,0,.55)}
+.chalStats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 4px}
+.chalStats .stat{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.03));border:1px solid rgba(242,201,76,.45);border-radius:16px;padding:10px 6px;text-align:center;display:flex;flex-direction:column;gap:2px}
+.chalStats .stat b{font-size:22px;color:#ffe9a8}
+.chalStats .stat span{font-size:12px;color:var(--muted)}
+.chalDots{display:flex;gap:5px;justify-content:center;margin-top:4px}
+.chalDots i{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.22);border:1px solid rgba(242,201,76,.6)}
+.chalDots i.on{background:#f2c94c;box-shadow:0 0 8px rgba(242,201,76,.9)}
+.chalPitch{border-radius:22px;padding:20px 8px;background:repeating-linear-gradient(0deg,#0a5c2e 0 64px,#0d7439 64px 128px)}
+.chalPitch .row{gap:22px;margin:14px 0}
+.chalPitch .pcard{width:38%;max-width:168px;min-width:112px;border-radius:18px;padding:8px 4px 10px}
+.chalPitch .pcard .nm{font-size:14px;margin-top:4px}
+.chalPitch .pcard .opp{font-size:11.5px}
+.chalPitch .pcard.empty{min-height:158px;border:2px dashed rgba(242,201,76,.75);background:rgba(0,0,0,.28);color:#ffe9a8}
+.chalPitch .pcard.empty .plus{font-size:46px;color:#f2c94c}
+.chalDone{text-align:center;font-size:16px}
+@media(max-width:420px){.chalPitch .pcard{min-width:104px}.chalBannerName{font-size:26px}}
 </style>
 </head>
 <body>

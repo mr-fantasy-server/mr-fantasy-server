@@ -294,6 +294,9 @@ window.logout=function(){
      PUT  /me/state/:compId {state,updatedAt}
      POST /me/points {compId,total,gw,at}
      GET  /leagues/:compId -> {people,h2h}   (server-computed)
+     GET  /leagues/:compId/people/:key/squad -> {person,squad,reason}
+       (tap any participant in any league / challenges: his lineup
+        or challenge picks + points; squad is a whitelisted view)
    Auth is server-authoritative and every state change is queued
    and synced (offline queue included). */
 const DEFAULT_API_BASE='https://mr-fantasy-server.vercel.app';
@@ -405,12 +408,16 @@ async function serverAuth(email,pw,reg,name,avatar,claimCode){
 /* Live league sync: server people/H2H via polling every ~15s
    (Vercel serverless: no long-lived SSE connections). */
 let serverLeague=null, serverLeagueAt=0, leaguePollTimer=null;
-async function refreshServerLeague(force){
+const serverLeagues={}, serverLeaguesAt={};
+async function refreshServerLeague(force,cid){
+  cid=cid||'cafcc';
   if(!apiBase()||!currentUser||!hasServerSession())return;
-  if(!force&&Date.now()-serverLeagueAt<10000)return;
-  serverLeagueAt=Date.now();
+  if(!force&&Date.now()-(serverLeaguesAt[cid]||0)<10000)return;
+  serverLeaguesAt[cid]=Date.now();
   try{
-    serverLeague=await apiFetch('/leagues/cafcc');
+    const data=await apiFetch('/leagues/'+encodeURIComponent(cid));
+    serverLeagues[cid]=data;
+    if(cid==='cafcc'){serverLeague=data;serverLeagueAt=Date.now();}
     if(tab==='leagues')render();
   }catch(e){}
 }
@@ -425,7 +432,8 @@ function connectEvents(){
   leaguePollTimer=setInterval(()=>{
     if(typeof document!=='undefined'&&document.hidden)return;
     if(!currentUser||!apiBase()){stopLeaguePolling();return;}
-    refreshServerLeague(true);
+    refreshServerLeague(true,compId||'cafcc');
+    if(compId&&compId!=='cafcc')refreshServerLeague(true,'cafcc');
     refreshCafccLive(false);
     if(tab==='challenges')refreshChallengeLeague(true);
   },15000);
@@ -733,7 +741,7 @@ function cafccLocked(c,s){
 }
 function cafccRulesHtml(){
   return `<h3>📜 قوانين الكونفدرالية</h3>
-  <p class="note">دوري الكونفدرالية ده بقوانين خاصة، والأسعار المعروضة هي أسعار صاحب الدوري نفسه (439 لاعبًا)، والنقط هي نقط صاحب الدوري: الجولة الأولى + الجولة التانية.</p>
+  <p class="note">دوري الكونفدرالية ده بقوانين خاصة، والأسعار المعروضة هي أسعار صاحب الدوري نفسه (449 لاعبًا)، والنقط هي نقط صاحب الدوري: الجولة الأولى + الجولة التانية.</p>
   <h4>جمع النقاط</h4>
   <p><b>الأهداف:</b> مهاجم 4 · وسط 5 · مدافع 6 · حارس 10</p>
   <p><b>الصناعة:</b> مهاجم 3 · وسط 4 · مدافع 5 · حارس 6<br>
@@ -1018,26 +1026,30 @@ function pitchHtml(c,s,mode){
     }
     return h+'</div>';
   }
+  const view=mode==='view';
+  const tap=id=>view?`profileIn('${c.id}','${id}')`:`playerTap('${id}','${mode}')`;
   if(!isComplete(c,s)){
-    /* Building your squad yourself: filled picks + empty + slots per position */
+    /* Building your squad yourself: filled picks + empty + slots per position.
+       In read-only view of a rival's partial squad, empty slots are inert. */
     for(const pos of [1,2,3,4]){
       h+='<div class="row">';
-      const inPos=s.squad.filter(id=>playerOf(c,id).pos===pos);
+      const inPos=s.squad.filter(id=>playerOf(c,id)&&playerOf(c,id).pos===pos);
       for(const id of inPos){const p=playerOf(c,id);
-        h+=cardHtml(c,p,{state:s,mode,showPoints:mode==='points',onclick:`playerTap('${id}','${mode}')`});}
+        h+=cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,onclick:tap(id)});}
       for(let i=inPos.length;i<SQUAD_NEED[pos];i++)
-        h+=`<div class="pcard empty" onclick="emptySlotTap(${pos})"><span class="plus">+</span><div class="opp" style="color:#fff">${t().pos[pos]}</div></div>`;
+        h+=view?`<div class="pcard empty"><span class="plus">·</span><div class="opp" style="color:#fff">${t().pos[pos]}</div></div>`
+          :`<div class="pcard empty" onclick="emptySlotTap(${pos})"><span class="plus">+</span><div class="opp" style="color:#fff">${t().pos[pos]}</div></div>`;
       h+='</div>';
     }
     return h+'</div>';
   }
-  const rows=[1,2,3,4].map(pos=>s.xi.filter(id=>playerOf(c,id).pos===pos));
+  const rows=[1,2,3,4].map(pos=>s.xi.filter(id=>playerOf(c,id)&&playerOf(c,id).pos===pos));
   for(const row of rows){
     h+='<div class="row">'+row.map(id=>{const p=playerOf(c,id);
-      return cardHtml(c,p,{state:s,mode,showPoints:mode==='points',drag:mode==='team',zone:'xi',onclick:`playerTap('${id}','${mode}')`});}).join('')+'</div>';
+      return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,drag:mode==='team',zone:'xi',onclick:tap(id)});}).join('')+'</div>';
   }
-  h+=`<div class="bench"><h4>${t().bench}</h4><div class="row">`+s.bench.map(id=>{const p=playerOf(c,id);
-    return cardHtml(c,p,{state:s,mode,showPoints:mode==='points',drag:mode==='team',zone:'bench',onclick:`playerTap('${id}','${mode}')`});}).join('')+'</div></div>';
+  h+=`<div class="bench"><h4>${t().bench}</h4><div class="row">`+s.bench.filter(id=>playerOf(c,id)).map(id=>{const p=playerOf(c,id);
+    return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,drag:mode==='team',zone:'bench',onclick:tap(id)});}).join('')+'</div></div>';
   return h+'</div>';
 }
 window.emptySlotTap=function(pos){
@@ -1103,7 +1115,7 @@ function settingsHtml(inPicker){
   <div class="flex"><button class="btn ${settings.theme==='sunny'?'gold':'ghost'}" onclick="setTheme('sunny')">☀️ ${t().sunny}</button>
   <button class="btn ${settings.theme==='dark'?'gold':'ghost'}" onclick="setTheme('dark')">🌙 ${t().dark}</button></div>
   ${inPicker?'':`  <p class="note">${t().updated}: ${esc(DATA.generatedAt||'')} · ${esc(comp().source||'')}</p>
-  ${comp().id==='cafcc'?'<p class="note">قسم الكونفدرالية بقوانين خاصة وأسعار ونقط صاحب الدوري (439 لاعبًا)؛ كل اللاعبين بتيشيرت النادي.</p><button class="btn gold small" onclick="showCafccRules()">📜 قوانين الكونفدرالية</button>':(comp().estimated?`<p class="note">${t().estimated}</p>`:'')}
+  ${comp().id==='cafcc'?'<p class="note">قسم الكونفدرالية بقوانين خاصة وأسعار ونقط صاحب الدوري (449 لاعبًا)؛ كل اللاعبين بتيشيرت النادي.</p><button class="btn gold small" onclick="showCafccRules()">📜 قوانين الكونفدرالية</button>':(comp().estimated?`<p class="note">${t().estimated}</p>`:'')}
   <p class="note">${t().localLeagues}</p>`}`;
 }
 window.setLang=function(v){settings.lang=v;saveSettings();render();};
@@ -1335,6 +1347,11 @@ function difficulty(c,oppId,fixture){
   const ratio=rank/n;
   if(ratio<=0.15)return 5;if(ratio<=0.35)return 4;if(ratio<=0.65)return 3;if(ratio<=0.85)return 2;return 1;
 }
+window.profileIn=function(cid,id){
+  const prev=compId;compId=cid;
+  const done=()=>{compId=prev;};
+  Promise.resolve(window.profile(id)).finally(done);
+};
 window.profile=async function(id){
   const c=comp(),s=getState(c),p=playerOf(c,id);
   const owned=s.squad.includes(id);
@@ -1596,16 +1613,41 @@ function saveChallengeStore(store){
   localStorage.setItem(userPrefix()+'mf-state-challenges',JSON.stringify(store));
   queueStateSync('challenges',store);
 }
+function validChallengePicks(list){
+  const seen=new Set(),picks=[];
+  for(const e of (Array.isArray(list)?list:[])){
+    const k=e&&e.comp+':'+e.id;
+    if(!challengeEntryOk(e)||seen.has(k)||picks.length>=CHALLENGE_SIZE)continue;
+    seen.add(k);picks.push({comp:e.comp,id:e.id});
+  }
+  return picks;
+}
 function challengeContext(){
   const cur=currentChallenge();
   const store=loadChallengeStore(cur);
-  const seen=new Set(),picks=[];
-  if(store.week===cur.ch.date){
-    for(const e of store.picks){
-      const k=e&&e.comp+':'+e.id;
-      if(!challengeEntryOk(e)||seen.has(k)||picks.length>=CHALLENGE_SIZE)continue;
-      seen.add(k);picks.push({comp:e.comp,id:e.id});
+  const picks=store.week===cur.ch.date?validChallengePicks(store.picks):[];
+  /* Owner's rule: swaps stay shut from the Premier League deadline
+     until every picked player has finished his match. Only then does
+     swapping reopen — for NEXT week's challenge, so finished picks
+     and their points can never be changed retroactively. The finished
+     week is finalised into history and kept visible as lastPicks. */
+  if(cur.phase==='active'&&cur.next&&challengeDeadlineLocked(cur.ch)&&
+     challengeAllFinished(cur.ch,picks)){
+    let changed=false;
+    if(store.week===cur.ch.date){
+      const total=challengeTotal({ch:cur.ch},picks);
+      if(store.history[cur.ch.date]!==total){store.history[cur.ch.date]=total;changed=true;}
+      if(store.lastWeek!==cur.ch.date){
+        store.lastWeek=cur.ch.date;store.lastPicks=picks;changed=true;
+      }
     }
+    if(changed)saveChallengeStore(store);
+    const start=challengeDate(cur.next.date),end=new Date(start);
+    end.setDate(end.getDate()+7);
+    return{ch:cur.next,idx:cur.idx+1,phase:'upcoming',start,end,
+      next:CHALLENGE_SCHEDULE[cur.idx+2]||null,store,prep:true,
+      finishedWeek:cur.ch,
+      picks:store.week===cur.next.date?validChallengePicks(store.picks):[]};
   }
   return{...cur,store,picks};
 }
@@ -1627,14 +1669,15 @@ function challengePickOk(ch,picks){
 function challengeComplete(ch,picks){
   return picks.length===CHALLENGE_SIZE&&challengePickOk(ch,picks);
 }
-/* Per-player deadline (owner's rule): a player's pick locks the moment
-   his first match in the challenge window kicks off. After that he can
-   neither be added nor removed/replaced; players whose match has not
-   started yet stay pickable even while the challenge is running. The
-   lock is by kickoff time from the fixture data, not by match state,
-   so it holds even if the live state has not refreshed yet. A player
-   with no fixture in the window has no kickoff to lock on (labelled
-   in the UI; he simply cannot score that week). */
+/* Challenge deadline = the Premier League deadline (owner's rule):
+   90 minutes before the first Premier League kickoff in the challenge
+   window, exactly like FPL. From that moment no challenge player can
+   be swapped, added or removed at all — the six picks are final for
+   the round. (Supersedes the old per-player kickoff lock for swaps;
+   a player's own kickoff still governs when his points appear under
+   his card: only from his match start, never before.) If a week has
+   no Premier League fixture in the window, the deadline falls back
+   to the challenge window start. */
 function challengeWindow(ch){
   const start=challengeDate(ch.date),end=new Date(start);
   end.setDate(end.getDate()+7);
@@ -1662,10 +1705,43 @@ function challengeKickoffLabel(ch,e){
   return k.toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,
     {weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'});
 }
+function challengeDeadline(ch){
+  const{start,end}=challengeWindow(ch);
+  const epl=DATA.competitions.find(x=>x.id==='epl');
+  const fx=epl?(epl.fixtures||[]).filter(f=>new Date(f.date)>=start&&new Date(f.date)<end)
+    .sort((a,b)=>new Date(a.date)-new Date(b.date)):[] ;
+  if(!fx.length)return start;
+  return new Date(new Date(fx[0].date).getTime()-90*60000);
+}
+function challengeDeadlineLocked(ch,now){
+  return (now?new Date(now):new Date())>=challengeDeadline(ch);
+}
+function challengeDeadlineLabel(ch){
+  return challengeDeadline(ch).toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,
+    {weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function challengeMatchFinished(ch,e,now){
+  const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+  const f=challengeFixtureFor(ch,cc,p);
+  if(!f)return true; /* no match this week: nothing to wait for */
+  if(f.state==='post')return true;
+  /* Fixture snapshots may not refresh state promptly; a match is over
+     2.5h after kickoff at the latest. */
+  return (now?new Date(now):new Date())>=new Date(new Date(f.date).getTime()+150*60000);
+}
+function challengeAllFinished(ch,picks,now){
+  if(picks&&picks.length)return picks.every(e=>challengeMatchFinished(ch,e,now));
+  const{start,end}=challengeWindow(ch);
+  const epl=DATA.competitions.find(x=>x.id==='epl');
+  const fx=epl?(epl.fixtures||[]).filter(f=>new Date(f.date)>=start&&new Date(f.date)<end):[];
+  if(!fx.length)return false;
+  const t=now?new Date(now):new Date();
+  return fx.every(f=>f.state==='post'||t>=new Date(new Date(f.date).getTime()+150*60000));
+}
 function challengeLockToast(ch,e){
-  const p=challengeEntryPlayer(e),ar=settings.lang==='ar';
-  toast(ar?`ممنوع البيع والشراء: ماتش ${p?p.name:''} بدأ (${challengeKickoffLabel(ch,e)})`
-          :`No buying or selling: ${p?p.name:''}'s match has started (${challengeKickoffLabel(ch,e)})`);
+  const ar=settings.lang==='ar';
+  toast(ar?`ممنوع تبديل لاعبي التحدي: ديدلاين الدوري الإنجليزي قفل (${challengeDeadlineLabel(ch)})`
+          :`No challenge swaps: the Premier League deadline has passed (${challengeDeadlineLabel(ch)})`);
 }
 
 /* Event multiplier: a picked player who hits the week's event condition
@@ -1728,14 +1804,14 @@ function challengeCumulative(store){
 /* Report cumulative challenge points to the server standings. Only
    active/ended weeks count; an upcoming week's picks are preparation. */
 function syncChallengePoints(ctx){
-  if(ctx.phase==='upcoming')return;
-  const total=challengeTotal(ctx);
-  if(ctx.store.history[ctx.ch.date]!==total){
+  if(ctx.phase==='upcoming'&&!ctx.prep)return;
+  const total=ctx.prep?(ctx.store.history[ctx.finishedWeek.date]||0):challengeTotal(ctx);
+  if(!ctx.prep&&ctx.store.history[ctx.ch.date]!==total){
     ctx.store.history[ctx.ch.date]=total;
     saveChallengeStore(ctx.store);
   }
   queueSync({type:'points',compId:'challenges',total:challengeCumulative(ctx.store),
-    gw:ctx.idx+1,gwPoints:total});
+    gw:(ctx.prep?ctx.idx:ctx.idx+1),gwPoints:total});
 }
 let challengeLeague=null,challengeLeagueAt=0;
 async function refreshChallengeLeague(force){
@@ -1755,13 +1831,36 @@ function challengeStandingsHtml(ctx){
   if(challengeLeague&&Array.isArray(challengeLeague.people)&&challengeLeague.people.length){
     const people=[...challengeLeague.people].sort((a,b)=>b.pts-a.pts);
     rows=`<table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-      ${people.map((m,i)=>`<tr><td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${currentProfile.name&&m.name===currentProfile.name?' ⭐':''}</span></td><td><b>${m.pts}</b></td></tr>`).join('')}</table>`;
+      ${people.map((m,i)=>personRowHtml('challenges',m,i)).join('')}</table>
+      <p class="note">${ar?'دوس على أي مشارك تشوف اختياراته ونقطه':'Tap any participant to see his picks and points'}</p>`;
   }else{
     rows=`<p class="note">${ar?'جارٍ تحميل ترتيب التحديات من السيرفر… نقطك في التحديات لحد دلوقتي':'Loading the challenges standings… your challenge points so far'}: <b>${mine}</b></p>`;
   }
   return `<div class="panel"><h3>🏆 ${ar?'ترتيب التحديات':'Challenges standings'}</h3>
     <p class="note">🌐 ${ar?'أكتر ناس جايبة نقط في التحديات، وبيتحدث على طول لكل اللي داخلين':'Most challenge points, updated live for everyone'}</p>${rows}</div>`;
 }
+
+function challengeLastPicksHtml(ctx){
+  const ar=settings.lang==='ar';
+  const ch=ctx.finishedWeek;
+  const picks=validChallengePicks(ctx.store.lastPicks);
+  const total=ctx.store.history[ch.date]||0;
+  const slot=i=>{
+    const e=picks[i];
+    if(!e)return `<div class="pcard empty"><span class="plus">·</span></div>`;
+    const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+    const met=challengeEventMet(ch,p);
+    return cardHtml(cc,p,{badgeText:met?'×'+(ch.mult||2):'',
+      showPoints:true,pointsOverride:challengePlayerPoints(ch,e),
+      pointsLabel:ar?'نقطة تحدي':'chal. pts',
+      subLabel:challengeCompName(cc),onclick:`profileIn('${e.comp}','${e.id}')`});
+  };
+  return `<div class="panel"><h3>🏁 ${ar?'اختياراتك اللي خلصت':'Your finished picks'} — ${esc(challengeTitle(ch))}</h3>
+    <p class="note">${ar?'مجموع نقط التحدي':'Challenge points total'}: <b>${total}</b></p>
+    <div class="pitch chalPitch">${[[0,1],[2,3],[4,5]].map(row=>
+      `<div class="row">${row.map(slot).join('')}</div>`).join('')}</div></div>`;
+}
+
 function challengesHtml(c,s){
   const ctx=challengeContext();const{ch,picks,phase,next}=ctx;
   const total=challengeTotal(ctx);
@@ -1772,7 +1871,7 @@ function challengesHtml(c,s){
   const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
     `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
   ).join('');
-  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، والنقط اللي تحت كارت اللاعب دي نقط التحدي في الجولة دي بس، مش مجموع نقطته في الموسم. وممنوع البيع والشراء لأي لاعب بعد ما ماتشه يبدأ: ماينفعش تضيفه ولا تشيله، واللي ماتشه لسه ما بدأش تقدر تختاره عادي.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); the points under a player's card are his challenge points this round only, not his season total. Buying and selling a player is forbidden once his match kicks off: after that he can neither be added nor removed, while players whose match has not started yet stay pickable.`;
+  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، ونقطة اللاعب بتظهر تحت الكارت من بداية ماتشه بس ومش قبل كده. وديدلاين التحديات هو ديدلاين الدوري الإنجليزي (${challengeDeadlineLabel(ch)}): مع بداية الجولة ما تقدرش تبدل أي لاعب في التحدي، اختياراتك الستة بتثبت، والتبديل ما يفتحش إلا لما كل اللعيبة يخلصوا ماتشاتهم، وساعتها تختار لتحدي الأسبوع الجاي.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); a player's points appear under his card only from his match kickoff, never before. The challenge deadline is the Premier League deadline (${challengeDeadlineLabel(ch)}): once the round starts you cannot swap any challenge player — your six picks are final, and swapping only reopens once every player has finished his match — then you pick for next week's challenge.`;
   const slot=i=>{
     const e=picks[i];
     if(!e)return phase==='ended'
@@ -1780,9 +1879,12 @@ function challengesHtml(c,s){
       :`<div class="pcard empty" onclick="challengePick()"><span class="plus">+</span><div class="opp" style="color:#fff">${ar?'اختار لاعب':'Pick a player'}</div></div>`;
     const cc=challengeEntryComp(e),p=challengeEntryPlayer(e),met=challengeEventMet(ch,p);
     const locked=challengeLocked(ch,e),kick=challengeKickoffLabel(ch,e);
-    return cardHtml(cc,p,{showPoints:true,pointsOverride:challengePlayerPoints(ch,e),pointsLabel:ar?'نقطة تحدي':'chal. pts',
-      badgeText:met?'×'+(ch.mult||2):'',
-      subLabel:challengeCompName(cc)+(locked?'':kick?' · ⏰ '+kick:(ar?' · مالوش ماتش في التحدي ده':' · no match this challenge')),
+    /* Owner's rule: a player's points appear under his card only from
+       the moment his match starts — never before kickoff. */
+    return cardHtml(cc,p,{badgeText:met?'×'+(ch.mult||2):'',
+      showPoints:locked,pointsOverride:challengePlayerPoints(ch,e),
+      pointsLabel:ar?'نقطة تحدي':'chal. pts',
+      subLabel:challengeCompName(cc)+(locked?(ar?' · ماتشه بدأ':' · started'):kick?' · ⏰ '+kick:(ar?' · مالوش ماتش في التحدي ده':' · no match this challenge')),
       onclick:phase==='ended'?'':`challengeTap('${e.comp}','${e.id}')`});
   };
   const pitch=`<div class="pitch chalPitch">${[[0,1],[2,3],[4,5]].map(row=>
@@ -1794,18 +1896,27 @@ function challengesHtml(c,s){
     <div class="chalChips">
       <span class="chalChip">🌐 ${ar?'كل الدوريات':'All leagues'}</span>
       <span class="chalChip">📅 ${challengeRangeLabel(ch)}</span>
+      <span class="chalChip">⏰ ${ar?'الديدلاين':'Deadline'}: ${challengeDeadlineLabel(ch)}</span>
       <span class="chalChip mult">×${ch.mult||2}</span>
     </div>
     <p class="chalBannerRule">${esc(challengeRuleText(ch))}</p>
     <p class="chalBannerHow">${esc(how)}</p>
     <p class="chalBannerNote">${t().chalAuto}${phase==='upcoming'?` · ⏰ ${t().chalStarts} ${challengeDateLabel(ch.date)}`:''}${phase==='ended'?` · ${t().chalEnded}`:''}</p>
+    ${ctx.prep?`<p class="chalBannerNote">✅ ${ar?'كل اللعيبة خلصوا ماتشاتهم، التبديل فتح — دي اختياراتك لتحدي الأسبوع الجاي':'Every player has finished his match, swapping is open — these are your picks for next week'}</p>`:''}
   </div>
-  <p class="note">${t().pick6} · ${picks.length}/${CHALLENGE_SIZE} · ${ar?'مجموع نقط التحدي':'Challenge points total'}: <b>${total}</b></p>
-  ${done?`<p class="chalDone">${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}${picks.some(e=>challengeLocked(ch,e))?(ar?' · اللي ماتشه بدأ ممنوع بيعه':' · started players cannot be sold'):''}</p>`:'')}
+  <div class="chalStats">
+    <div class="stat"><b>${picks.length}/${CHALLENGE_SIZE}</b><span>${ar?'اختياراتك':'Your picks'}</span>
+      <span class="chalDots">${Array.from({length:CHALLENGE_SIZE},(_,i)=>`<i class="${i<picks.length?'on':''}"></i>`).join('')}</span></div>
+    <div class="stat"><b>${total}</b><span>${ar?'مجموع نقط التحدي':'Challenge points'}</span></div>
+    <div class="stat"><b>×${ch.mult||2}</b><span>${ar?'المضاعفة':'Multiplier'}</span></div>
+  </div>
+  <p class="note">${t().pick6}</p>
+  ${done?`<p class="chalDone">✅ ${t().chalDone}</p>`:(picks.length?`<p class="note">${t().chalRemove}${challengeDeadlineLocked(ch)?(ar?' · الديدلاين قفل، مفيش تبديل':' · deadline passed, no swaps'):''}</p>`:'')}
   ${pitch}
-  ${picks.length&&phase!=='ended'?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
+  ${picks.length&&phase!=='ended'&&!challengeDeadlineLocked(ch)?`<button class="btn ghost small mt" onclick="challengeClear()">${t().reset}</button>`:''}
   ${next?`<p class="note mt">⏭️ ${t().chalNext} (${challengeDateLabel(next.date)}): <b>${esc(challengeTitle(next))}</b> — 🌐 ${ar?'كل الدوريات':'All leagues'}</p>`:''}
   </div>
+  ${ctx.prep&&Array.isArray(ctx.store.lastPicks)&&ctx.store.lastPicks.length?challengeLastPicksHtml(ctx):''}
   ${challengeStandingsHtml(ctx)}
   <div class="panel"><h3>🗓️ ${t().chalSchedule}</h3>${schedule}</div>`;
 }
@@ -1846,10 +1957,11 @@ window.filterChallenge=function(){
     }
   }
   pool.sort((a,b)=>sort==='price'?a.p.price-b.p.price:b.p.points-a.p.points);
+  const dlLocked=challengeDeadlineLocked(ctx.ch);
   listEl.innerHTML=pool.slice(0,60).map(({cc,p})=>{
-    const e={comp:cc.id,id:p.id},locked=challengeLocked(ctx.ch,e),kick=challengeKickoffLabel(ctx.ch,e);
+    const e={comp:cc.id,id:p.id},locked=dlLocked,kick=challengeKickoffLabel(ctx.ch,e);
     const ar=settings.lang==='ar';
-    const when=locked?(ar?'ماتشه بدأ ':'started ')+kick
+    const when=locked?(ar?'الديدلاين قفل':'deadline passed')
       :kick?'⏰ '+kick:(ar?'مالوش ماتش في التحدي ده':'no match this challenge');
     return `<button class="listitem" ${locked?'disabled style="opacity:.45"':''} onclick="challengeAdd('${cc.id}','${p.id}')">${photoHtml(cc,p,'list')}
     <span class="grow"><b>${esc(p.name)}</b><span>${esc(teamOf(cc,p.team).name)} · ${esc(challengeCompName(cc))} · ${t().pos[p.pos]} · ${esc(when)}</span></span><b>${ar?'المجموع':'Total'} ${p.points}</b></button>`;}).join('')
@@ -1868,7 +1980,7 @@ window.challengeAdd=function(compId,id){
   const ctx=challengeContext();
   if(ctx.phase==='ended')return;
   const entry={comp:compId,id};
-  if(challengeLocked(ctx.ch,entry)){challengeLockToast(ctx.ch,entry);return;}
+  if(challengeDeadlineLocked(ctx.ch)){challengeLockToast(ctx.ch,entry);return;}
   if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.some(e=>e.comp===compId&&e.id===id))return;
   if(!challengePickOk(ctx.ch,[...ctx.picks,entry])){toast('📌 '+challengeRuleText(ctx.ch));return;}
   saveChallenge(ctx,[...ctx.picks,entry]);
@@ -1876,36 +1988,116 @@ window.challengeAdd=function(compId,id){
 };
 window.challengeClear=function(){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
-  const kept=ctx.picks.filter(e=>challengeLocked(ctx.ch,e));
-  if(kept.length&&kept.length===ctx.picks.length){challengeLockToast(ctx.ch,kept[0]);return;}
-  saveChallenge(ctx,kept);
-  if(kept.length)toast(settings.lang==='ar'?`فضل ${kept.length} لاعب عشان ماتشه بدأ وممنوع بيعه`:`${kept.length} player(s) kept — their match already started and they cannot be sold`);
+  if(challengeDeadlineLocked(ctx.ch)){challengeLockToast(ctx.ch,ctx.picks[0]);return;}
+  saveChallenge(ctx,[]);
 };
 window.challengeTap=function(compId,id){
   const ctx=challengeContext();if(ctx.phase==='ended')return;
   const entry={comp:compId,id};
-  if(ctx.picks.some(e=>e.comp===compId&&e.id===id)&&challengeLocked(ctx.ch,entry)){
-    challengeLockToast(ctx.ch,entry);return;
-  }
+  if(challengeDeadlineLocked(ctx.ch)){challengeLockToast(ctx.ch,entry);return;}
   saveChallenge(ctx,ctx.picks.filter(e=>!(e.comp===compId&&e.id===id)));
 };
+
+/* ---------- tap any participant: his squad / picks + points ----------
+   Works in every league (cafcc classic + H2H, every other section's
+   server standings, local leagues when the member is a server user)
+   and in the challenges standings (his 6 picks). Read-only sheet. */
+function personRowHtml(cid,m,i,extraCells){
+  const key=m.key||('seed:'+m.name);
+  const me=(currentProfile.claimedParticipant&&m.name===currentProfile.claimedParticipant)||
+    (currentProfile.name&&m.name===currentProfile.name);
+  return `<tr class="personRow" data-key="${esc(key)}" onclick="viewParticipant('${cid}',this.dataset.key)" title="دوس تشوف تشكيلته ونقطه">
+    <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${me?' ⭐':''}<span class="viewHint">👁️</span></span></td>
+    ${extraCells!=null?extraCells:`<td><b>${m.pts}</b></td>`}</tr>`;
+}
+window.viewParticipant=async function(cid,key){
+  const ar=settings.lang==='ar';
+  openSheet(`<h3>👕 ${ar?'جارٍ تحميل التشكيلة…':'Loading squad…'}</h3>`);
+  let data;
+  try{
+    data=await apiFetch('/leagues/'+encodeURIComponent(cid)+'/people/'+encodeURIComponent(key)+'/squad');
+  }catch(e){
+    openSheet(`<h3>👕</h3><p class="note">${ar?'مش قادر أجيب التشكيلة دلوقتي، اتأكد من النت وحاول تاني.':'Could not load the squad right now.'}</p>`);
+    return;
+  }
+  const m=data.person||{};
+  const head=`<div class="flex" style="align-items:center;gap:10px">${avatarHtml(m.name,m.avatar,'big')}
+    <div><h3 style="margin:0">${esc(m.name||'')}</h3>
+    <p class="note" style="margin:2px 0">${cid==='challenges'?(ar?'اختياراته في التحديات':'His challenge picks'):(ar?'تشكيلته':'His squad')}</p></div></div>`;
+  if(!data.squad){
+    const why=data.reason==='unclaimed'
+      ?(ar?'لسه ما استلمش صفه في الدوري، فتشكيلته مش ظاهرة لسه. نقطته المسجلة: ':'Has not claimed his league row yet. Recorded points: ')
+      :(ar?'لسه ما دخلش تشكيلته في البرنامج. نقطته: ':'Has not entered a squad yet. Points: ');
+    openSheet(`${head}<div class="stats mt"><div class="stat"><b>${m.pts??0}</b><span>${t().total}</span></div></div>
+      <p class="note mt">${why}<b>${m.pts??0}</b></p>`);
+    return;
+  }
+  if(cid==='challenges'){
+    const ctx=currentChallenge();
+    const picks=(data.squad.picks||[]).filter(challengeEntryOk);
+    const isCurrent=data.squad.week===ctx.ch.date;
+    const weekTotal=isCurrent?picks.reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0)
+      :((data.squad.history||{})[data.squad.week]??m.gwPoints??0);
+    const slot=i=>{
+      const e=picks[i];
+      if(!e)return `<div class="pcard empty"><span class="plus">·</span></div>`;
+      const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+      const met=isCurrent&&challengeEventMet(ctx.ch,p);
+      /* Points under the player only once his match has started. */
+      const started=challengeLocked(ctx.ch,e);
+      return cardHtml(cc,p,{badgeText:met?'×'+(ctx.ch.mult||2):'',
+        showPoints:started,pointsOverride:challengePlayerPoints(ctx.ch,e),
+        pointsLabel:ar?'نقطة تحدي':'chal. pts',
+        subLabel:challengeCompName(cc),onclick:`profileIn('${e.comp}','${e.id}')`});
+    };
+    openSheet(`${head}
+      <div class="stats mt">
+        <div class="stat"><b>${m.pts??0}</b><span>${ar?'مجموع نقط التحديات':'Challenge total'}</span></div>
+        <div class="stat"><b>${weekTotal}</b><span>${ar?'نقط تحدي الأسبوع':'This week'}</span></div>
+        <div class="stat"><b>${picks.length}/6</b><span>${ar?'اختياراته':'Picks'}</span></div>
+      </div>
+      ${isCurrent?'':`<p class="note mt">${ar?'دي اختيارات أسبوع':'Picks of week'} ${esc(data.squad.week||'')}</p>`}
+      <div class="pitch chalPitch">${[[0,1],[2,3],[4,5]].map(row=>
+        `<div class="row">${row.map(slot).join('')}</div>`).join('')}</div>`);
+    return;
+  }
+  const c=DATA.competitions.find(x=>x.id===cid);
+  if(!c){openSheet(head+'<p class="note">—</p>');return;}
+  const s=sanitizeState(c,data.squad);
+  const gwPts=totalPoints(c,s);
+  const capP=s.captain?playerOf(c,s.captain):null;
+  openSheet(`${head}
+    <div class="stats mt">
+      <div class="stat"><b>${m.pts??0}</b><span>${t().total}</span></div>
+      <div class="stat"><b>${gwPts}</b><span>${ar?'نقط الجولة':'Round points'}</span></div>
+      <div class="stat"><b>${capP?esc(capP.name):'—'}</b><span>© ${t().captain}</span></div>
+    </div>
+    ${isComplete(c,s)?'':`<p class="note mt">${ar?'تشكيلته لسه مش كاملة':'His squad is not complete yet'} (${s.squad.length}/15)</p>`}
+    ${pitchHtml(c,s,'view')}`);
+};
+
 /* ---------- leagues ---------- */
 function leaguesHtml(c,s){
   const myPts=totalPoints(c,s);
-  if(isCafcc(c)){
-    if(apiBase())refreshServerLeague(false);
-    const live=serverLeague&&serverLeague.people&&serverLeague.people.length;
-    const people=live?[...serverLeague.people].sort((a,b)=>b.pts-a.pts)
-      :[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts);
-    if(people.length){
-      const classic=`<div class="panel"><h3>🏆 دوري الكونفدرالية — الترتيب العام</h3>
-        <p class="note">🌐 النقط دي حية وبتتحدث على طول لكل اللي داخلين بصورهم وأسمائهم</p>
-        <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-        ${people.map((m,i)=>`<tr><td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${(currentProfile.claimedParticipant&&m.name===currentProfile.claimedParticipant)||(currentProfile.name&&m.name===currentProfile.name)?' ⭐':''}</span></td><td><b>${m.pts}</b></td></tr>`).join('')}</table></div>`;
-      return classic+cafccH2hHtml(c,s)+leaguesHtmlInner(c,s,myPts);
-    }
+  const ar=settings.lang==='ar';
+  if(apiBase())refreshServerLeague(false,c.id);
+  const srv=serverLeagues[c.id]||(isCafcc(c)?serverLeague:null);
+  const live=srv&&srv.people&&srv.people.length;
+  const people=live?[...srv.people].sort((a,b)=>b.pts-a.pts)
+    :(isCafcc(c)?[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts):[]);
+  let classic='';
+  if(people.length){
+    const title=isCafcc(c)?'🏆 دوري الكونفدرالية — الترتيب العام'
+      :'🏆 '+(ar?'ترتيب الدوري':'League standings')+' — '+esc(challengeCompName(c));
+    classic=`<div class="panel"><h3>${title}</h3>
+      <p class="note">🌐 ${ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points'}</p>
+      <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
+      ${people.map((m,i)=>personRowHtml(c.id,m,i)).join('')}</table></div>`;
+  }else if(!isCafcc(c)){
+    classic=`<div class="panel"><h3>🏆 ${ar?'ترتيب الدوري':'League standings'}</h3>
+      <p class="note">${ar?'جارٍ تحميل ترتيب الدوري من السيرفر…':'Loading league standings…'}</p></div>`;
   }
-  return leaguesHtmlInner(c,s,myPts);
+  return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')+leaguesHtmlInner(c,s,myPts);
 }
 /* Head-to-head league between the 18 participants, starting next round
    (GW3): 17 rounds, everyone plays everyone once, no previous results.
@@ -1937,7 +2129,8 @@ function cafccH2hHtml(c,s){
     <p class="note">بين الـ18 مشاركًا، بيبدأ من الجولة الجاية (الجولة ${h.startRound}) من غير نتائج سابقة · كل جولة الخصم عشوائي بالقرعة · 17 جولة، كل واحد يقابل الكل مرة من غير تكرار · الفوز 3 والتعادل نقطة</p>
     <table><tr><th>#</th><th></th><th>لعب</th><th>فاز</th><th>تعادل</th><th>خسر</th><th>نقطه</th><th>النقط</th></tr>
     ${table.map((m,i)=>{const sp=serverLeague&&serverLeague.people?serverLeague.people.find(x=>x.name===m.name):null;
-      return `<tr><td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,sp?sp.avatar:'')}${esc(m.name)}</span></td><td>${m.played}</td>`;}).join('')}
+      return personRowHtml('cafcc',{key:'seed:'+m.name,name:m.name,avatar:sp?sp.avatar:''},i,
+        `<td>${m.played}</td><td>${m.won}</td><td>${m.drawn}</td><td>${m.lost}</td><td>${m.ptsFor}</td><td><b>${m.h2hPts}</b></td>`);}).join('')}
     ${''&&table.map((m,i)=>`<tr><td>${i+1}</td><td class="tn">${esc(m.name)}</td><td>${m.played}</td><td>${m.won}</td><td>${m.drawn}</td><td>${m.lost}</td><td>${m.ptsFor}</td><td><b>${m.h2hPts}</b></td></tr>`).join('')}</table>
     <h3 class="mt">مواجهات الجولة ${cur.round}</h3>
     <label>اختار الجولة</label>
@@ -1964,9 +2157,17 @@ function leaguesHtmlInner(c,s,myPts){
   <button class="btn ghost" onclick="joinForm()">${t().joinLeague}</button></div></div>`;
   for(const lg of s.leagues){
     const members=[{name:lg.you,pts:myPts,you:true},...lg.members].sort((a,b)=>b.pts-a.pts);
+    const srvPeople=(serverLeagues[c.id]&&serverLeagues[c.id].people)||[];
+    const matchOf=m=>{
+      const hits=srvPeople.filter(x=>x.name===m.name||
+        (m.you&&currentProfile.claimedParticipant&&x.name===currentProfile.claimedParticipant));
+      return hits.length===1?hits[0]:null;
+    };
     h+=`<div class="panel"><h3>${esc(lg.name)} <span class="note">${lg.type==='h2h'?'H2H':''} · ${t().code}: ${esc(lg.code)}</span></h3>
     <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-    ${members.map((m,i)=>`<tr><td>${i+1}</td><td class="tn">${esc(m.name)}${m.you?' ⭐':''}</td><td><b>${m.pts}</b></td></tr>`).join('')}</table>`;
+    ${members.map((m,i)=>{const sp=matchOf(m);
+      return sp?personRowHtml(c.id,{...sp,pts:m.pts},i)
+        :`<tr><td>${i+1}</td><td class="tn">${esc(m.name)}${m.you?' ⭐':''}</td><td><b>${m.pts}</b></td></tr>`;}).join('')}</table>`;
     if(lg.type==='h2h'&&members.length>=2){
       h+='<div class="mt">';
       for(let i=0;i+1<members.length;i+=2)h+=`<div class="fixture"><span class="tm">${esc(members[i].name)}</span><span class="sc">${members[i].pts} - ${members[i+1].pts}</span><span class="tm away">${esc(members[i+1].name)}</span></div>`;
