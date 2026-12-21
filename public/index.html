@@ -279,6 +279,16 @@ body.light .authNote{color:#33523f}
 .chalTitle{font-size:19px;margin:4px 0}
 .chalRule{background:linear-gradient(135deg,rgba(242,201,76,.22),rgba(168,85,247,.22));border:1px solid rgba(242,201,76,.65);border-radius:12px;padding:10px 12px;font-weight:900;color:#ffe9a8;line-height:1.7}
 .pcard .badge.mult{width:auto;min-width:26px;border-radius:12px;padding:0 5px;background:linear-gradient(135deg,#f2c94c,#a855f7);color:#fff}
+/* ---- clean card: captain badge alone, goal/assist chips alone, total only ---- */
+.pcard .badge{top:6px;inset-inline-end:6px;width:22px;height:22px;font-size:12px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.pcard .badge.cap{background:linear-gradient(135deg,#ffe27a,#f2c94c);color:#231a00}
+.pcard .badge.cap.triple{background:linear-gradient(135deg,#c084fc,#7c3aed);color:#fff}
+.pcard .badge.vice{background:#e2e8f0;color:#334155}
+.pcard .fxmarks{top:6px;inset-inline-start:6px;display:flex;flex-direction:column;gap:4px;filter:none}
+.pcard .fxchip{display:inline-flex;align-items:center;justify-content:center;gap:1px;min-width:22px;height:22px;padding:0 3px;border-radius:50%;background:rgba(255,255,255,.92);border:1px solid rgba(15,23,42,.14);box-shadow:0 2px 6px rgba(0,0,0,.28);font-size:13px;line-height:1}
+.pcard .fxchip b{font-size:10px;color:#166534}
+.pcard.scorer:after,.pcard.assister:after{content:none}
+.pcard .pts{font-size:12.5px;margin-top:1px}
 .chalDone{color:#4ade80;font-weight:900}
 .chalRow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
 .chalRow .pcard{width:auto;max-width:none;min-width:0}

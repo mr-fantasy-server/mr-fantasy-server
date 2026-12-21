@@ -1004,21 +1004,25 @@ function cardHtml(c,p,opts={}){
   const price=opts.price!=null?opts.price:p.price;
   const isCap=!!(s&&s.captain===p.id);
   const capMult=isCap?captainMult(c,s):1;
-  const badge=opts.badgeText?`<span class="badge mult">${esc(opts.badgeText)}</span>`:(isCap?`<span class="badge mult">C ×${capMult}</span>`:(s&&s.vice===p.id?'<span class="badge">V</span>':''));
+  /* Captain badge stands alone: a clean gold C (purple when triple).
+     The multiplied total is written in the points line, nothing else. */
+  const badge=opts.badgeText?`<span class="badge mult">${esc(opts.badgeText)}</span>`:(isCap?`<span class="badge cap${capMult===3?' triple':''}" title="${capMult===3?'تريبل كابتن':'كابتن'}">C</span>`:(s&&s.vice===p.id?'<span class="badge vice" title="نائب الكابتن">V</span>':''));
   /* Points tab only: goal/assist marks + a professional glow effect in the
      card background when the player scored/assisted this round. The card
      shape, photo/shirt, name and points stay exactly as they are. */
   const goals=opts.mode==='points'?gwGoalsOf(p):0;
   const assists=opts.mode==='points'?gwAssistsOf(p):0;
   const fx=goals>0?' scorer':(assists>0?' assister':'');
-  const marks=(goals>0||assists>0)?`<span class="fxmarks">${goals>0?'⚽'.repeat(Math.min(goals,3))+(goals>3?'×'+goals:''):''}${assists>0?'🅰️'.repeat(Math.min(assists,3))+(assists>3?'×'+assists:''):''}</span>`:'';
+  /* Goal ball and assist each stand alone in their own chip, stacked on
+     the opposite side from the captain badge. */
+  const marks=(goals>0||assists>0)?`<span class="fxmarks">${goals>0?`<span class="fxchip" title="هدف">⚽${goals>1?`<b>${goals}</b>`:''}</span>`:''}${assists>0?`<span class="fxchip" title="أسيست">🅰️${assists>1?`<b>${assists}</b>`:''}</span>`:''}</span>`:'';
   const drag=opts.drag?` data-pid="${p.id}" data-zone="${opts.zone||''}"`:'';
   return `<div class="pcard${fx}"${drag} onclick="${opts.onclick||''}">
     ${opts.showPrice?`<span class="price">${fmt(price)}</span>`:''}${badge}${marks}
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
     <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
-    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:(isCap?`${gwPoints(c,p)*capMult} (${gwPoints(c,p)}×${capMult})`:gwPoints(c,p))} ${opts.pointsLabel||t().pts}</div>`:''}
+    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:(isCap?gwPoints(c,p)*capMult:gwPoints(c,p))} ${opts.pointsLabel||t().pts}</div>`:''}
   </div>`;
 }
 function pitchHtml(c,s,mode){
