@@ -387,6 +387,537 @@ function mergeCafccManual(live,manual){
   return {...live,players,manualUpdatedAt:manual.updatedAt||null,
     manualRounds:roundNums.sort((a,b)=>a-b)};
 }
+/* ---------- league auto-update: points count in the league at once ----------
+   Owner request 2026-12-21: a point uploaded here must count in the
+   league immediately, without the participant opening the app.
+   The server therefore recomputes every claimed participant's
+   Confederation total itself (seed base + current-round squad points,
+   captain/triple, bench half rounded up — exactly the app formula)
+   whenever manual points are posted, a squad is saved, client points
+   arrive, or the league is read (cached). H2H round scores are written
+   from the same computation. Catalog: id|latinName|teamId|pos from
+   the app snapshot, regenerated when players are added. */
+const CAFCC_CATALOG=`caf.confed-299324|Fiston Mayele|18827|4
+caf.confed-315381|Monsef Bakrar|10207|4
+caf.confed-302508|Mohamed Ali Hamouda|20853|4
+caf.confed-333194|Soufiane Benjdida|10207|4
+caf.confed-289581|Adel Bettaieb|8618|4
+caf.confed-3132092|Mohamed El Amine Ramdaoui|7517|4
+caf.confed-229059|Fagrie Lakay|18827|4
+caf.confed-276798|Kitambala Jefu|21801|4
+caf.confed-398476|Emmanuel Ogbole|8380|4
+caf.confed-396060|Beni Namboka|22429|4
+caf.confed-422281|Aqtay Abdallah|10207|4
+caf.confed-377581|Ezoo El Mariamy|18827|4
+caf.confed-393566|Franck Etouga|20853|4
+caf.confed-414942|Dramane Kamagate|7517|4
+caf.confed-312936|Ismail Khafi|8618|4
+caf.confed-342383|Mathias Oyewusi|8618|4
+caf.confed-391669|Mohcine Bouriga|21801|4
+caf.confed-302500|Joel Beya|21801|4
+caf.confed-370026|Jonathan Sowah|131549|4
+caf.confed-3132089|Mohamed Amine Gherbi|7517|4
+caf.confed-414703|Eliya Mandanji|8062|4
+caf.confed-408660|Jean Lwamba|22348|4
+caf.confed-369634|Josna Loulendo|8380|4
+caf.confed-392361|Mohamed Raafat|10207|4
+caf.confed-3122526|Yahya Iguiz|8618|4
+caf.confed-3093638|Walid Dhouib|8380|4
+caf.confed-393582|Mohamed Kachouri|8380|4
+caf.confed-191467|Tashreeq Morris|22348|4
+caf.confed-262583|Letsie Koapeng|22348|4
+caf.confed-3097629|Hassan Mubiru|131551|4
+caf.confed-5333651|Marius Akpaho|21806|4
+caf.confed-5334597|Souleymane Coulibaly|21806|4
+caf.confed-308388|Joseph Phiri|8062|4
+caf.confed-5334761|Florindo Tobe Machado|19159|4
+caf.confed-5334735|Babatunde Bright Nurudeen Sikiru|22425|4
+caf.confed-396853|Lotfi Boussouar|20853|4
+caf.confed-5335691|Dénio Paulo Munhave|22425|4
+caf.confed-313961|Obed Mayamba Mukokiani|19159|4
+caf.confed-308392|Ricky Banda|8062|4
+caf.confed-5334797|Abdoulaye Sissoko|21800|4
+caf.confed-5334571|Selyane Raïb|21806|4
+caf.confed-5334683|Mathew Tegisi|131549|4
+caf.confed-299365|Emam Ashour|10207|3
+caf.confed-369593|Jean Girumugisha|18827|3
+caf.confed-286088|Youssef Alfahli|21801|3
+caf.confed-335702|Mamadou Lamine Camara|18827|3
+caf.confed-402580|Ahmed Khaldi|7517|3
+caf.confed-357112|Marawan Attia|10207|3
+caf.confed-299299|Yousri Bouzok|20853|3
+caf.confed-265163|Achraf Bencharki|10207|3
+caf.confed-195154|Zizo|10207|3
+caf.confed-272019|Feisal Salum|131551|3
+caf.confed-272011|Farid El Mellali|20853|3
+caf.confed-222954|Hamdou Al Masry|18827|3
+caf.confed-230289|Moayad Allafi|18827|3
+caf.confed-257368|Moatasem Al-Musrati|18827|3
+caf.confed-396854|Anas Bach|21801|3
+caf.confed-358956|Houssem Tka|20853|3
+caf.confed-321299|Etane Tendeng|7517|3
+caf.confed-276110|Houssameddine Ghacha|7517|3
+caf.confed-359000|Abdelfattah Hadraf|21801|3
+caf.confed-265311|Allan Okello|21801|3
+caf.confed-265280|Adam Ennaffati|8618|3
+caf.confed-265002|Akram Tawfik|10207|3
+caf.confed-256053|Hussein El Shahat|10207|3
+caf.confed-5334396|Iddi Selemani Ali Nado|131551|3
+caf.confed-313074|Reda Slim|10207|3
+caf.confed-396856|Khalid Ait Ouarkhane|21801|3
+caf.confed-236604|Merveil Ndockyt|21801|3
+caf.confed-266142|Jacques Mbé|8380|3
+caf.confed-332382|Travis Mutyaba|8380|3
+caf.confed-377324|Ghaith Sghaier|8380|3
+caf.confed-237883|Zakaria Draoui|7517|3
+caf.confed-204806|Leandro Sirino|22348|3
+caf.confed-414901|Abdelmalek Kelaleche|20853|3
+caf.confed-206269|Blati Touré|18827|3
+cafcc-user-81|Maruwan Alhibeeshi|18827|3
+caf.confed-282384|Mehdi Boudjemaa|20853|3
+caf.confed-312746|Clement Pitroipa|22429|3
+caf.confed-5334657|Mola Otinga|22429|3
+caf.confed-347403|Kyle Jurgens|22348|3
+caf.confed-359032|Zineddine Derrag|21801|3
+caf.confed-273224|Glody Likonza|7517|3
+caf.confed-240454|Raouf Benguit|7517|3
+caf.confed-418096|Jalal-Eddine El Khfiyef|21801|3
+caf.confed-269565|Ahmed Hammoudan|21801|3
+caf.confed-408157|Salaheddine Errahouli|21801|3
+caf.confed-3142186|Youness Dahmani|8618|3
+caf.confed-363825|Michael Agbekpornu|8618|3
+caf.confed-249110|Aymen Barkok|8618|3
+caf.confed-202224|Bilal Ould-Chikh|8618|3
+caf.confed-312563|Ahmed Koka|10207|3
+caf.confed-245246|Taher Mohamed|10207|3
+caf.confed-111681|Ali Mahmoud|10207|3
+caf.confed-172966|Farid Boulaya|7517|3
+caf.confed-382564|Omar El Saaiy|10207|3
+caf.confed-399690|Ahmed Reda|10207|3
+caf.confed-3141795|Ishak Zidani|8618|3
+caf.confed-378205|Othmane Chraibi|8618|3
+caf.confed-289004|Mohammed Abu Zraiq|8618|3
+caf.confed-359029|Soulaimane El Bouchqali|21801|3
+caf.confed-3141785|Marouane Oujeddou|21801|3
+caf.confed-302115|Mohamed Al Makahasi|8618|3
+caf.confed-3122470|Hasamadou Ouédraogo|8380|3
+caf.confed-3132091|Dhirar Bensaadallah|7517|3
+caf.confed-299289|Ghiles Guenaoui|7517|3
+caf.confed-3114095|Tylo Jordan Sanger|22348|3
+caf.confed-315414|Kouceila Boualia|20853|3
+caf.confed-396832|Kipre Zunon|131551|3
+caf.confed-5334394|Enoch Molia|131551|3
+caf.confed-396797|Onoya Sangana|22429|3
+caf.confed-396814|Obed Mbala|22429|3
+caf.confed-290018|Andy Junior Magagula|22429|3
+caf.confed-272013|Salim Boukhanchouche|20853|3
+caf.confed-396852|Bilal Boukerchaoui|20853|3
+caf.confed-240447|Ben Tahar Meziane|20853|3
+caf.confed-3141794|Yazid Faffa|21801|3
+caf.confed-349141|Belkasim Rajab|18827|3
+caf.confed-378628|Faraj Ghaydhan|18827|3
+caf.confed-5334596|Claude Klidjé|21806|3
+caf.confed-268882|Gibril Sillah|131551|3
+caf.confed-336652|Liam De Kock|22348|3
+caf.confed-335862|Luphumlo Sifumba|22348|3
+caf.confed-3122463|Mohamed Trabelsi|8380|3
+caf.confed-247080|Mohamed Magdy|10207|3
+caf.confed-3127788|Mahmoud Salah|10207|3
+caf.confed-3142188|Luis Felipe Silva Dos Anjos|8618|3
+caf.confed-3122471|Mohamed Amine Aidi|8380|3
+caf.confed-339821|Iyed Belwafi|8380|3
+caf.confed-3127052|Moemen Rahmani|8380|3
+caf.confed-397072|Mohamed Abssi|8380|3
+caf.confed-3122476|Jasser Maaroufi|8380|3
+caf.confed-3122474|Rayen Chaaben|8380|3
+caf.confed-3130562|Mohamed Amine Ben Ncir|8380|3
+caf.confed-3120841|Hakim Mutebi|8380|3
+caf.confed-3132090|Salah Eddine Bouziani|7517|3
+caf.confed-420928|Ala Limane|7517|3
+caf.confed-313700|Brooklyn Poggenpoel|22348|3
+caf.confed-289969|Ethan Duncan Brooks|22348|3
+caf.confed-408424|Samkelo Maseko|22348|3
+caf.confed-415366|Bongani-Junior Mthembu|22348|3
+caf.confed-254480|Himid Mao|131551|3
+caf.confed-398181|Zidane Sereri|131551|3
+caf.confed-410100|Yahya Omary|131551|3
+caf.confed-318700|Sadio Kanoute|131551|3
+caf.confed-374524|Nassor Saadun|131551|3
+caf.confed-414897|Emmanuel Keyekeh|131549|3
+caf.confed-5334689|Ahmed Bakari Pipino|131549|3
+caf.confed-359003|Prince Sousou|22429|3
+caf.confed-283475|Faride Tchadenou|21806|3
+caf.confed-359024|Moucheri Tchakei|21806|3
+caf.confed-370698|Soulemane Ouro-Gafo|21806|3
+caf.confed-5334574|Abdoul Fatahou Ouattara|21806|3
+caf.confed-5334801|Moussa Coulibaly|21800|3
+caf.confed-3122533|Onyumbe Cedrick|8062|3
+caf.confed-230104|Paul Katema|8062|3
+caf.confed-5335337|John Pweto Kanyembo|8062|3
+caf.confed-5335336|Munda Field Phiri|8062|3
+caf.confed-5332897|Axel Gaudencio|19159|3
+caf.confed-273199|José Macaia|19159|3
+caf.confed-397082|Hammed Jeleel|22425|3
+caf.confed-397079|Cremildo|22425|3
+caf.confed-397087|Stephen Seameh|22425|3
+caf.confed-414900|Djaber Kaassis|20853|3
+caf.confed-403486|Julio Bandessi|20853|3
+caf.confed-3122462|Abdelaziz Kahia|20853|3
+caf.confed-418026|Omar El-Harek|18827|3
+caf.confed-376842|Tareq Bshara|18827|3
+caf.confed-296956|Omran Salem|18827|3
+caf.confed-5334413|Majdi Ben Hayla|18827|3
+caf.confed-320811|Cândinho|22425|3
+caf.confed-5334736|António Augusto Sumbane|22425|3
+caf.confed-423051|Diego Pelembe|22425|3
+caf.confed-5334732|Mouctar Ndiaye|22425|3
+caf.confed-5331957|Alírio Cuna Júnior|22425|3
+caf.confed-5334739|Fanuel Lucrécia Macuàcua|22425|3
+caf.confed-5334741|Fernando Lopes De Almeida|19159|3
+caf.confed-3122459|Clíver André Camango|19159|3
+caf.confed-5334758|Felix Bulaya|19159|3
+caf.confed-3122455|Bruno De Jesus Manuel|19159|3
+cafcc-user-195|John Kabwe|8062|3
+caf.confed-3122537|Lazarous Chishimba|8062|3
+caf.confed-349147|Saddam Phiri|8062|3
+caf.confed-3122541|Alassane Diarra|8062|3
+caf.confed-315419|Ackim Mumba|8062|3
+caf.confed-5334800|Oumar Maiga|21800|3
+caf.confed-228553|Bourama Diallo|21800|3
+caf.confed-5334799|Fousseyni Tangara|21800|3
+caf.confed-5334802|Souraka Camara|21800|3
+caf.confed-238440|Aly Keita|21800|3
+caf.confed-5334812|Mohamed Coumbassa|21800|3
+caf.confed-3122443|Coco Aziadouvo|21806|3
+caf.confed-5334584|Wend-Panga Arnauld Bambara|21806|3
+caf.confed-5334594|Aude Rodrigue Anani Ahovey|21806|3
+caf.confed-5334656|Souleymane Kane|22429|3
+caf.confed-396822|Jeancy Mboma|131549|3
+caf.confed-5334690|Henry David|131549|3
+caf.confed-5334685|Linda Mtange|131549|3
+caf.confed-414898|Idriss Diomande|131549|3
+caf.confed-396753|Shekhani Khamis|131549|3
+caf.confed-273106|Deus Kaseke David|131549|3
+caf.confed-396374|Abdulkarim Kiswanya|131551|3
+caf.confed-5334388|Donovan Stephane Makoma|131551|3
+caf.confed-302665|Athini Jodwana|22348|3
+caf.confed-3114096|Junior Papier|22348|3
+caf.confed-3114093|Lifa Sylvester Makua|22348|3
+caf.confed-225135|Thabo Nodada|22348|3
+caf.confed-408411|Seth Green|22348|3
+caf.confed-263331|Haashim Domingo|22348|3
+caf.confed-408659|Bokang Mokwena|22348|3
+caf.confed-415022|Mohamed Bouderbala|7517|3
+caf.confed-3122465|Bouara Diara|8380|3
+caf.confed-285539|Mohamed Amine Tougai|18827|2
+caf.confed-119993|Mohamed Hany|10207|2
+caf.confed-265282|Marwan Louadni|21801|2
+caf.confed-215336|Ali Maâloul|8380|2
+caf.confed-407797|Achraf Abada|7517|2
+caf.confed-266798|Badr Benoun|8618|2
+caf.confed-284784|Ayoub El Amloud|8618|2
+caf.confed-358704|Mohamed Boulacsout|8618|2
+caf.confed-263368|Tó Carneiro|21801|2
+caf.confed-222468|Mohamed El-Munir|18827|2
+caf.confed-315400|Youcef Laouafi|20853|2
+caf.confed-5334407|Mostafa Yasser Shakshak|18827|2
+caf.confed-287080|Haithem Loucif|7517|2
+caf.confed-276109|Saâdi Redouani|7517|2
+caf.confed-335891|Abdelaziz|18827|2
+caf.confed-357255|Hocine Dehiri|18827|2
+caf.confed-335659|Che Malone|7517|2
+caf.confed-285551|Imadeddine Azzi|7517|2
+caf.confed-358974|Hichem Baccar|8380|2
+caf.confed-342781|Marian Huja|8618|2
+caf.confed-278235|Ismail Mokadem|8618|2
+caf.confed-393692|Youssef Belammari|10207|2
+caf.confed-335889|Mohammed Alajnaf|18827|2
+caf.confed-255317|Issahaku Yakubu|18827|2
+caf.confed-187434|Ahmed El Trbi|18827|2
+caf.confed-335595|Riyane Akacem|20853|2
+caf.confed-3131296|Fouad Kermiche|20853|2
+caf.confed-414905|Yeison Fuentes|131551|2
+caf.confed-313435|Siphamandla Ncanana|22348|2
+caf.confed-295375|Ilyes Chetti|7517|2
+caf.confed-265182|Kévin Mondeko|8380|2
+caf.confed-265417|Yasser Ibrahim|10207|2
+caf.confed-201181|Hamza Mathlouthi|8380|2
+caf.confed-299686|Jamal Ech-Chammakh|21801|2
+caf.confed-3141828|Nadir Lougmani|21801|2
+caf.confed-3137955|Chemseddine Knaidil|8618|2
+caf.confed-260301|Amine Khammas|8618|2
+caf.confed-402509|Fallou Mendy|21801|2
+caf.confed-335890|Mohamed Mhadhebi|8380|2
+caf.confed-397063|Rayane Mahrouz|7517|2
+caf.confed-3114090|Siyabonga Vukile Msomi|22348|2
+caf.confed-329341|Lusajo Mwaikenda|131551|2
+caf.confed-5334389|Nathan Idumba Fasika|131551|2
+caf.confed-396824|Exaucia Moanda|22429|2
+caf.confed-5334390|Lupini Mawuku Dieumerci|131549|2
+caf.confed-284726|Houcine Benayada|20853|2
+caf.confed-5334692|James Mwashinga|131549|2
+caf.confed-308931|Yassin Marei|10207|2
+caf.confed-283557|Achraf Dari|10207|2
+caf.confed-5334415|Ahmed Al Haram|18827|2
+caf.confed-5334408|Abdullah Farjani Al Huti|18827|2
+caf.confed-335897|Mohammed Khaleel|18827|2
+caf.confed-313789|Chouaib Keddad|20853|2
+caf.confed-214578|Sofiane Bouchar|20853|2
+caf.confed-3131295|Mohamed Yasser Chelfaoui|20853|2
+caf.confed-320820|Martinho|22425|2
+caf.confed-258370|Danilo|22425|2
+caf.confed-397086|Rume Akporoh|22425|2
+caf.confed-404916|Guebuza|22425|2
+caf.confed-273196|Bonifácio Francisco Caetano|19159|2
+caf.confed-299828|Peter Kalota|8062|2
+caf.confed-5334798|Boubacar Junior Traoré|21800|2
+caf.confed-3122451|Koffitsè Georges Adjessi|21806|2
+caf.confed-312945|Abdoul-Halimou Sama|21806|2
+caf.confed-396815|Abedi Bokomboli|22429|2
+caf.confed-396826|Osée Ndombele|22429|2
+caf.confed-301005|Ibrahim Imoro|131549|2
+caf.confed-418118|Nuru Twalib|131551|2
+caf.confed-408408|Henri Stanic|131551|2
+cafcc-user-303|John Mokone|22348|2
+caf.confed-365572|Mfanafuthi Mkhize|22348|2
+caf.confed-181252|Bandile Shandu|22348|2
+caf.confed-396764|Alou Doumbia|22348|2
+caf.confed-415023|Walid Kourdi|7517|2
+caf.confed-3122472|Youssef Habchia|8380|2
+caf.confed-397069|Rayen Derbeli|8380|2
+caf.confed-393569|Ahmed Ajjal|8380|2
+caf.confed-3106978|Nabil Marmouk|21801|2
+caf.confed-414813|Ayoub Ait Khassou|21801|2
+caf.confed-415134|Hady Reyad|10207|2
+caf.confed-3129672|Tawfik Mohamed|10207|2
+caf.confed-359261|Karim El Debes|10207|2
+caf.confed-308924|Ahmed Eid|10207|2
+caf.confed-410345|Amr El Gazar|10207|2
+caf.confed-333193|Bouchaib Arrassi|8618|2
+caf.confed-3122475|Mohamed Amine Ben Ali|8380|2
+caf.confed-404350|Abdessalem Akid|8380|2
+caf.confed-3122595|Issam Yasser Bayoud|7517|2
+caf.confed-3114092|Kabelo Mofokeng|22348|2
+caf.confed-287488|Fezile Gcaba|22348|2
+caf.confed-363565|Lameck Lawi|131551|2
+caf.confed-414894|Ashrafu Kibeku|131551|2
+caf.confed-398466|Taiwo Abdulrafiu|131551|2
+caf.confed-401614|Mirajy Hassan|131549|2
+caf.confed-382537|Benjamin Tanimu|131549|2
+caf.confed-5334684|Rahim Shomari Mkinyangi|131549|2
+caf.confed-5334688|Hussein Rashid Bakari|131549|2
+caf.confed-5335024|Abdulanasir Muhamed|131549|2
+caf.confed-377176|Andé Cirille|131549|2
+caf.confed-313917|Kennedy Juma|131549|2
+caf.confed-317046|Abdulimalik Zakaria|131549|2
+caf.confed-359119|Jeancy Lita|22429|2
+caf.confed-256849|Rodrigue Fassinou|22429|2
+caf.confed-3122445|Zouminhi Kader Alaba Gueo|21806|2
+caf.confed-5334585|Koffi Aimé Agno|21806|2
+caf.confed-5334583|Naby Camara|21806|2
+caf.confed-5334599|Maurice Dzassi|21806|2
+caf.confed-5334808|Souleymane Kaba|21800|2
+caf.confed-5334803|Labasse Diallo|21800|2
+caf.confed-5334804|Andre Kamate|21800|2
+caf.confed-5334809|Mody Abdoulaye Diakité|21800|2
+caf.confed-273018|Emile Kone|21800|2
+caf.confed-374176|Zephaniah Phiri|8062|2
+caf.confed-3122542|Malonga Gesimo|8062|2
+caf.confed-386142|Owen Mwamba|8062|2
+caf.confed-3122534|Nickson Mubili|8062|2
+caf.confed-3122535|Norris Kalamba|8062|2
+caf.confed-3122458|Kukila Venancio|19159|2
+cafcc-user-357|Afonso Dos Santos Paxe|19159|2
+caf.confed-5334759|Paulo De Sousa Lopes Costa|19159|2
+caf.confed-5335040|Milton Cândido|19159|2
+caf.confed-397084|Khadre Guèye|22425|2
+caf.confed-5334730|Pascal Nduka Eze|22425|2
+caf.confed-358898|Apataki Tumbola|22429|2
+caf.confed-308915|Mostafa Shoubir|10207|1
+caf.confed-265272|Aymen Dahmen|8380|1
+caf.confed-299346|Oussama Benbot|7517|1
+caf.confed-195240|Ahmed Reda Tagnaouti|21801|1
+caf.confed-335691|Ayman Altihar|18827|1
+caf.confed-205212|Mohamed El Shenawy|10207|1
+caf.confed-396846|Mehdi Harrar|8618|1
+caf.confed-240453|Farid Chaâl|20853|1
+caf.confed-382531|Fredrick Asare|22348|1
+caf.confed-247692|José Guirrugo|22425|1
+caf.confed-369512|Zuberi Masudi|131551|1
+caf.confed-395938|Ayoub El Khayati|21801|1
+caf.confed-3122523|Khalid Kbiri Alaoui|8618|1
+caf.confed-316984|Muad Allafi|18827|1
+caf.confed-407803|Tarek Bousseder|20853|1
+caf.confed-3141827|Hakim Mesbahi|21801|1
+caf.confed-401814|Abdessalem Hallaoui|8380|1
+caf.confed-300987|Mohamed Hadid|7517|1
+caf.confed-230569|Jamal Salim|22348|1
+caf.confed-230425|Aishi Manula|131551|1
+caf.confed-5334687|Yonna Geoffrey Amosi|131549|1
+caf.confed-287437|Detan Ogundare|22429|1
+caf.confed-5334698|Nader Algandoz|18827|1
+caf.confed-397088|Teixeira|22425|1
+caf.confed-5334742|Anselmo Mbala Mweni|19159|1
+caf.confed-5334743|Benção Nbongo Evaristo Nzinga|19159|1
+caf.confed-5334744|Diego Washington Ferreira Lopes|19159|1
+caf.confed-337303|Charles Kalumba|8062|1
+caf.confed-421216|Luka Mainza|8062|1
+caf.confed-274409|Kenny Mumba|8062|1
+caf.confed-266634|Youssouf Koita|21800|1
+caf.confed-5334810|Ibourahim Sory Diallo|21800|1
+caf.confed-350776|Mahadiou Sama|21806|1
+caf.confed-5334572|Manane Ouro-Béré|21806|1
+caf.confed-5334595|Tawfic Sanoussi|21806|1
+caf.confed-297397|Abdelmoumen Sifour|7517|1
+caf.confed-265206|Mohamed Hedi Gaaloul|8380|1
+caf.confed-3122469|Mohamed Ali Jamia|8380|1
+caf.confed-285660|Mohamed Mokhtar|20853|1
+caf.confed-326303|Zoubir Yassine|8618|1
+caf.confed-332065|Hamza Alaa|10207|1
+caf.confed-365580|Aden Dreyer|22348|1
+cafcc-user-add-7|Abdoul Ouattara|21806|3
+cafcc-user-add-12|Tylo Sanger|22348|3
+cafcc-user-add-16|Mudiayi Israël Ekofo|22429|3
+cafcc-user-add-18|Wisdom Mpinganjira|22425|3
+cafcc-user-add-19|Brian Chilimina|8062|2
+cafcc-user-add-22|Taoufiki Zoulazi|21806|2
+cafcc-user-add-25|Steve Binene|22429|2
+cafcc-user-add-27|Mokhtar Ndiaye|22425|2
+cafcc-user-add-28|Celton Jamisse|22425|2
+cafcc-user-add-29|Yona Jeffrey|131549|1
+cafcc-user-add-30|Sidi Diara|21800|4
+cafcc-user-add-31|Tchimba|19159|3
+cafcc-user-add-32|Stephen Grito|22425|3
+cafcc-user-add-33|Pascal Missindo|131551|2
+cafcc-user-add-34|Karim Fouad|10207|2
+cafcc-user-add-35|Hamad|131549|2
+cafcc-user-add-36|António Mabiná|19159|3
+cafcc-user-add-37|Salah Eddin Efrit|19159|3
+cafcc-user-add-38|Amadou Traore|21800|2`.split('\n').map(l=>{const[id,latin,team,pos]=l.split('|');
+  return {id,latin,team,pos:+pos};});
+const CAFCC_TEAMS={'al ahly':'10207','al ahly sc':'10207','raja casablanca':'8618',
+  'as far':'21801','as far rabat':'21801','far rabat':'21801','azam':'131551',
+  'azam fc':'131551','al ahli tripoli':'18827','durban city':'22348',
+  'cr belouizdad':'20853','belouizdad':'20853','maniema union':'22429',
+  'as maniema union':'22429','red arrows':'8062','singida black stars':'131549',
+  'singida':'131549','usm alger':'7517','cs sfaxien':'8380','sfaxien':'8380',
+  'real bamako':'21800','as real bamako':'21800','black bulls':'22425',
+  'black bulls maputo':'22425','associacao black bulls':'22425',
+  'primeiro de agosto':'19159','1 de agosto':'19159',
+  'cd primeiro de agosto':'19159','asko kara':'21806','asc kara':'21806',
+  'asko de kara':'21806'};
+function cafccNorm(s){return String(s||'').normalize('NFD')
+  .replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z ]/g,' ')
+  .replace(/\s+/g,' ').trim();}
+function cafccNameScore(a,b){
+  if(!a||!b)return 0; if(a===b)return 100;
+  const ta=a.split(' '),tb=b.split(' ');
+  if(ta.every(t=>tb.includes(t))||tb.every(t=>ta.includes(t)))return 90;
+  const la=ta[ta.length-1],lb=tb[tb.length-1];
+  if(la===lb&&ta[0][0]===tb[0][0])return 80;
+  if(la===lb&&la.length>3)return 70;
+  return 0;
+}
+function cafccMatchPoints(pos,st={}){
+  const mins=st.minutes||0; let pts=0;
+  if(mins>=90)pts+=2; else if(mins>=60)pts+=1;
+  pts+=(st.goals||0)*({1:10,2:6,3:5,4:4}[pos]||0);
+  pts+=(st.assists||0)*({1:6,2:5,3:4,4:3}[pos]||0);
+  if(st.cleanSheet&&mins>=60)pts+=({1:3,2:2,3:1,4:0}[pos]||0);
+  if(st.secondYellow)pts-=3; else if(st.yellow)pts-=1;
+  if(st.red&&!st.secondYellow)pts-=3;
+  pts-=(st.penMiss||0)*2; pts+=(st.penSave||0)*5;
+  pts-=(st.penConceded||0); pts-=(st.ownGoal||0)*2;
+  if(st.saves)pts+=Math.floor(st.saves/3);
+  if(st.pass90)pts+=1;
+  if(st.recoveries)pts+=Math.floor(st.recoveries/3);
+  if(st.duelsWon)pts+=Math.floor(st.duelsWon/3);
+  if(st.shots)pts+=Math.floor(st.shots/3);
+  if(st.dribbles)pts+=Math.floor(st.dribbles/3);
+  if(st.ratingRank===1)pts+=3; else if(st.ratingRank===2)pts+=2;
+  else if(st.ratingRank===3)pts+=1;
+  if(pos===1&&st.goalsConceded)pts-=st.goalsConceded;
+  pts-=(st.errorLeadingGoal||0);
+  return pts;
+}
+let cafccRecomputeAt=0,cafccRecomputeKey='',cafccRecomputing=null;
+async function recomputeCafccLeague(force){
+  if(cafccRecomputing)return cafccRecomputing;
+  const run=(async()=>{
+    const seeds=await dbAll(
+      'SELECT name,pts,claimed_by FROM seed_people WHERE claimed_by IS NOT NULL');
+    if(!seeds.length)return {updated:0,skipped:'no-claimed'};
+    const states=new Map();
+    for(const r of await dbAll(
+      "SELECT user_id,state FROM states WHERE comp_id='cafcc'"))
+      states.set(r.user_id,r.state);
+    const withSquad=seeds.filter(s=>{
+      try{const st=JSON.parse(states.get(s.claimed_by)||'{}');
+        return Array.isArray(st.squad)&&st.squad.length>=11;}catch(e){return false;}});
+    if(!withSquad.length)return {updated:0,skipped:'no-squads'};
+    const manual=await cafccManualData();
+    const key=String(manual.updatedAt||'');
+    if(!force&&key===cafccRecomputeKey&&Date.now()-cafccRecomputeAt<60000)
+      return {updated:0,skipped:'cached'};
+    const live=mergeCafccManual(await cafccLive.getLive(),manual);
+    const round=live.currentRound||3;
+    if(round<3||!live.matches||!live.matches.length||!live.players.length)
+      return {updated:0,skipped:'no-live'};
+    const byId=new Map(CAFCC_CATALOG.map(p=>[p.id,p]));
+    const roundPts=new Map();
+    for(const fp of live.players){
+      const teamId=CAFCC_TEAMS[cafccNorm(fp.teamName)]||null;
+      const target=cafccNorm(fp.name);
+      let best=null,bestScore=0;
+      for(const p of CAFCC_CATALOG){
+        if(teamId&&p.team!==teamId)continue;
+        const score=cafccNameScore(cafccNorm(p.latin),target);
+        if(score>bestScore){bestScore=score;best=p;}
+      }
+      if(!best||bestScore<70)continue;
+      const st=(fp.rounds||{})[round];
+      roundPts.set(best.id,st?cafccMatchPoints(best.pos,st):0);
+    }
+    let updated=0;
+    for(const seed of withSquad){
+      let s; try{s=JSON.parse(states.get(seed.claimed_by));}catch(e){continue;}
+      const squad=(s.squad||[]).filter(id=>byId.has(id));
+      if(squad.length<11)continue; /* synthetic/incomplete: keep client pts */
+      const ptsOf=id=>roundPts.get(id)||0;
+      const xi=(s.xi||[]).filter(id=>byId.has(id));
+      const bench=(s.bench||[]).filter(id=>byId.has(id));
+      const cap=s.captain&&byId.has(s.captain)?ptsOf(s.captain):0;
+      const triple=!!(s.cafcc&&((s.cafcc.tripleGroups||{}).active||
+        (s.cafcc.tripleKO||{}).active));
+      let gwPoints;
+      if(xi.length>=11)
+        gwPoints=xi.reduce((a,id)=>a+ptsOf(id),0)+
+          Math.ceil(bench.reduce((a,id)=>a+ptsOf(id),0)/2)+cap*(triple?2:1);
+      else gwPoints=squad.reduce((a,id)=>a+ptsOf(id),0);
+      const total=+seed.pts+gwPoints;
+      await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+        VALUES(?,'cafcc',?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+        total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
+        updated_at=excluded.updated_at`,
+        [seed.claimed_by,total,round,gwPoints,now()]);
+      await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
+        VALUES(?,?,?,?) ON CONFLICT(round,name) DO UPDATE SET
+        pts=excluded.pts,updated_at=excluded.updated_at`,
+        [round,seed.name,gwPoints,now()]);
+      updated++;
+    }
+    cafccRecomputeAt=Date.now();cafccRecomputeKey=key;
+    if(updated)broadcast('people',{compId:'cafcc'});
+    return {updated,round};
+  })();
+  cafccRecomputing=run;
+  try{return await run;}finally{cafccRecomputing=null;}
+}
+async function recomputeCafccSafe(force){
+  try{return await recomputeCafccLeague(force);}
+  catch(e){console.error('cafcc league recompute failed',e);
+    return {updated:0,error:e.message};}
+}
 async function adminStats(){
   const row=await dbGet(`SELECT
     COALESCE((SELECT total FROM download_counter WHERE id=1),0) AS downloads,
@@ -438,11 +969,47 @@ async function sendResetEmail(email,code){
 
 /* ---------- leagues ---------- */
 function normName(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
+/* Public squad view: only the picks/lineup a league rival needs to see.
+   Never leak the rest of a user's saved state (buy prices, bank, local
+   leagues, chips inventory, H2H manual scores, addition snapshot...). */
+function publicSquadState(compId,raw){
+  let s=null;try{s=typeof raw==='string'?JSON.parse(raw):raw;}catch(e){}
+  if(!s||typeof s!=='object')return null;
+  const ids=(a,max)=>Array.isArray(a)?a.filter(x=>typeof x==='string'&&x.length<=80).slice(0,max):[];
+  if(compId==='challenges'){
+    const picks=Array.isArray(s.picks)?s.picks
+      .filter(e=>e&&typeof e.comp==='string'&&typeof e.id==='string')
+      .map(e=>({comp:e.comp.slice(0,40),id:e.id.slice(0,80)})).slice(0,6):[];
+    const history={};
+    if(s.history&&typeof s.history==='object')
+      for(const [k,v] of Object.entries(s.history).slice(0,60))
+        if(Number.isFinite(+v))history[String(k).slice(0,20)]=+v;
+    return {week:String(s.week||'').slice(0,20),picks,history};
+  }
+  const chipActive=k=>!!(s.chips&&s.chips[k]&&s.chips[k].active);
+  const cafActive=k=>!!(s.cafcc&&s.cafcc[k]&&s.cafcc[k].active);
+  return {squad:ids(s.squad,15),xi:ids(s.xi,11),bench:ids(s.bench,4),
+    captain:typeof s.captain==='string'?s.captain:null,
+    vice:typeof s.vice==='string'?s.vice:null,
+    chips:{tc:{active:chipActive('tc')},bp:{active:chipActive('bp')},
+      fh:{active:chipActive('fh')},wc:{active:chipActive('wc')}},
+    cafcc:{tripleGroups:{active:cafActive('tripleGroups')},
+      tripleKO:{active:cafActive('tripleKO')}}};
+}
+function stateHasPicks(compId,raw){
+  const s=publicSquadState(compId,raw);
+  if(!s)return false;
+  return compId==='challenges'?s.picks.length>0:s.squad.length>0;
+}
 async function leaguePeople(compId){
+  if(compId==='cafcc')await recomputeCafccSafe(false);
   const users=await dbAll(`SELECT u.id,u.name,u.avatar,u.email,
       COALESCE(p.total,0) AS total,p.gw,p.gw_points,p.updated_at
     FROM users u LEFT JOIN points p ON p.user_id=u.id AND p.comp_id=?`,[compId]);
   const byId=new Map(users.map(u=>[u.id,u]));
+  const squadOf=new Map();
+  for(const r of await dbAll('SELECT user_id,state FROM states WHERE comp_id=?',[compId]))
+    squadOf.set(r.user_id,stateHasPicks(compId,r.state));
   const people=[];const used=new Set();
   if(compId==='cafcc'){
     for(const seed of await dbAll('SELECT * FROM seed_people')){
@@ -452,16 +1019,45 @@ async function leaguePeople(compId){
          a display name alone never grants another participant's points.
          The supplied base total is a floor until cumulative points pass it. */
       const pts=u&&u.updated_at?Math.max(+seed.pts,+u.total||0):seed.pts;
-      people.push({name:seed.name,avatar:u?u.avatar||'':'',pts,basePts:seed.pts,
-        gw:u?u.gw:null,gwPoints:u?u.gw_points:null,registered:!!u,claimed:!!u});
+      people.push({key:'seed:'+seed.name,name:seed.name,avatar:u?u.avatar||'':'',pts,basePts:seed.pts,
+        gw:u?u.gw:null,gwPoints:u?u.gw_points:null,registered:!!u,claimed:!!u,
+        hasSquad:!!(u&&squadOf.get(u.id))});
     }
   }
   for(const u of users){
     if(used.has(u.id))continue;
-    people.push({name:u.name||u.email.split('@')[0],avatar:u.avatar||'',
-      pts:u.total||0,gw:u.gw,gwPoints:u.gw_points,registered:true,claimed:false});
+    people.push({key:'user:'+u.id,name:u.name||u.email.split('@')[0],avatar:u.avatar||'',
+      pts:u.total||0,gw:u.gw,gwPoints:u.gw_points,registered:true,claimed:false,
+      hasSquad:!!squadOf.get(u.id)});
   }
   return people.sort((a,b)=>b.pts-a.pts);
+}
+/* One participant's public squad/picks + points, for tapping any name
+   in any league (cafcc classic/H2H, every other competition's server
+   standings, and the challenges standings). Auth required like the
+   rest of /leagues. A seeded participant who has not claimed his row
+   yet, or who claimed it but never entered a squad, returns
+   squad:null with a reason instead of an error. */
+async function participantSquad(compId,key){
+  const people=await leaguePeople(compId);
+  const person=people.find(p=>p.key===key);
+  if(!person)return null;
+  let userId=null;
+  if(key.startsWith('seed:')){
+    const seed=await dbGet('SELECT claimed_by FROM seed_people WHERE name=?',
+      [key.slice(5)]);
+    userId=seed?seed.claimed_by:null;
+    if(!userId)return {person,squad:null,reason:'unclaimed',updatedAt:null};
+  }else if(key.startsWith('user:')){
+    userId=+key.slice(5);
+    if(!Number.isInteger(userId))return null;
+  }else return null;
+  const row=await dbGet('SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
+    [userId,compId]);
+  const squad=row?publicSquadState(compId,row.state):null;
+  const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
+  return {person,squad:has?squad:null,
+    reason:has?null:'no-squad',updatedAt:row?row.updated_at:null};
 }
 /* deterministic random H2H draw: shuffled once (fixed seed), round-robin,
    GW3..GW19 for 18 participants, everyone plays everyone once. */
@@ -591,8 +1187,9 @@ const server=http.createServer(async(req,res)=>{
         ON CONFLICT(id) DO UPDATE SET data=excluded.data,
         updated_at=excluded.updated_at`,
         [JSON.stringify({rounds:manual.rounds}),now()]);
+      const league=await recomputeCafccSafe(true);
       broadcast('people',{compId:'cafcc'});
-      return send(res,200,{ok:true,round,players:players.length,
+      return send(res,200,{ok:true,round,players:players.length,league,
         rounds:Object.keys(manual.rounds).map(Number).sort((a,b)=>a-b),
         updatedAt:now()});
     }
@@ -795,6 +1392,7 @@ const server=http.createServer(async(req,res)=>{
           ON CONFLICT(user_id,comp_id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at`,
           [user.id,compId,JSON.stringify(b.state??{}),updatedAt]);
       }
+      if(compId==='cafcc')await recomputeCafccSafe(true);
       broadcast('state',{userId:user.id,compId});
       return send(res,200,{ok:true});
     }
@@ -806,6 +1404,16 @@ const server=http.createServer(async(req,res)=>{
         gwPoints=b.gwPoints==null?(b.gw_points==null?null:+b.gw_points):+b.gwPoints;
       if(!Number.isFinite(total))return send(res,400,{error:'النقط لازم رقم'});
       let effectiveTotal=total;
+      if(compId==='cafcc'&&(await claimForUser(user.id))){
+        const league=await recomputeCafccSafe(true);
+        if(league&&league.updated){
+          const row=await dbGet(
+            "SELECT total FROM points WHERE user_id=? AND comp_id='cafcc'",
+            [user.id]);
+          if(row){broadcast('people',{compId});
+            return send(res,200,{ok:true,total:+row.total,league});}
+        }
+      }
       if(compId==='cafcc'){
         const claim=await claimForUser(user.id);
         if(claim){
@@ -824,6 +1432,14 @@ const server=http.createServer(async(req,res)=>{
       broadcast('points',{compId,name:user.name,total:effectiveTotal,gw,gwPoints});
       broadcast('people',{compId});
       return send(res,200,{ok:true,total:effectiveTotal});
+    }
+    const pm=/^\/leagues\/([^/]+)\/people\/(.+)\/squad$/.exec(p);
+    if(pm&&req.method==='GET'){
+      const compId=decodeURIComponent(pm[1]).slice(0,40);
+      const key=decodeURIComponent(pm[2]).slice(0,120);
+      const out=await participantSquad(compId,key);
+      if(!out)return send(res,404,{error:'المشارك ده مش موجود في الدوري ده'});
+      return send(res,200,{compId,...out});
     }
     const lm=/^\/leagues\/(.+)$/.exec(p);
     if(lm&&req.method==='GET'){
@@ -857,4 +1473,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,handler:(req,res)=>server.emit('request',req,res)};
