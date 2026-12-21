@@ -47,7 +47,13 @@ CREATE TABLE IF NOT EXISTS download_counter(
   updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS cafcc_manual(
   id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL DEFAULT '{}',
-  updated_at INTEGER);`;
+  updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS cafcc_history(
+  user_id INTEGER NOT NULL, at INTEGER NOT NULL, snapshot TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS cafcc_history_user_at ON cafcc_history(user_id,at);
+CREATE TABLE IF NOT EXISTS cafcc_locks(
+  user_id INTEGER NOT NULL, round INTEGER NOT NULL, snapshot TEXT NOT NULL,
+  locked_at INTEGER NOT NULL, PRIMARY KEY(user_id,round));`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
 CREATE TABLE IF NOT EXISTS users(
@@ -81,7 +87,13 @@ CREATE TABLE IF NOT EXISTS download_counter(
   updated_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS cafcc_manual(
   id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL DEFAULT '{}',
-  updated_at DOUBLE PRECISION);`;
+  updated_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS cafcc_history(
+  user_id INTEGER NOT NULL, at DOUBLE PRECISION NOT NULL, snapshot TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS cafcc_history_user_at ON cafcc_history(user_id,at);
+CREATE TABLE IF NOT EXISTS cafcc_locks(
+  user_id INTEGER NOT NULL, round INTEGER NOT NULL, snapshot TEXT NOT NULL,
+  locked_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(user_id,round));`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
@@ -840,9 +852,160 @@ function cafccMatchPoints(pos,st={}){
   pts-=(st.errorLeadingGoal||0);
   return pts;
 }
+
+/* ---------- captain / triple-captain rules, enforced server-side ----------
+   Owner rules: captain doubles every round and cannot change after the
+   deadline (23:59 Cairo, night before the round's first match); triple
+   captain x3 once in the group stage (rounds 3-6) and once in the
+   knockouts (round 7+). The installed app has two bugs this fixes from
+   the server alone, with no app update: confirming transfers silently
+   deactivates an armed triple (usesLeft already spent, so the x3 was
+   lost), and the triple toggle ignores the deadline. Every cafcc state
+   save is snapshotted with the server receipt time; a round is scored
+   from the last snapshot at or before its deadline, frozen into
+   cafcc_locks, so captain/triple/squad changes after the deadline can
+   never rewrite the round, and the triple extra counts in the league
+   as soon as the captain's live stats arrive, not at round end. */
+function cafccCairoOffsetMs(ms){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',
+    year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',
+    minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(ms));
+  const v={};for(const x of parts)v[x.type]=+x.value;
+  return Date.UTC(v.year,v.month-1,v.day,v.hour,v.minute,v.second)-Math.floor(ms/1000)*1000;
+}
+function cafccDeadlineMs(firstMatchMs){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',
+    year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(firstMatchMs));
+  const v={};for(const x of parts)v[x.type]=+x.value;
+  const wall=Date.UTC(v.year,v.month-1,v.day-1,23,59,59);
+  return wall-cafccCairoOffsetMs(wall);
+}
+function cafccRoundWindow(live,round){
+  const ms=((live&&live.matches)||[])
+    .filter(m=>m.round==null||+m.round===round)
+    .map(m=>({t:Date.parse(m.date),state:m.state,home:m.home,away:m.away}))
+    .filter(m=>Number.isFinite(m.t)).sort((a,b)=>a.t-b.t);
+  if(!ms.length)return null;
+  return {round,first:ms[0].t,last:ms[ms.length-1].t,
+    deadline:cafccDeadlineMs(ms[0].t),end:ms[ms.length-1].t+3*3600e3,
+    allPost:ms.every(m=>m.state==='post'),matches:ms};
+}
+function cafccSnapshotFromState(raw){
+  let s=null;try{s=typeof raw==='string'?JSON.parse(raw):raw;}catch(e){}
+  if(!s||typeof s!=='object')s={};
+  const ids=(a,max)=>Array.isArray(a)?a.filter(x=>typeof x==='string'&&x.length<=80).slice(0,max):[];
+  const chip=k=>{const c=(s.cafcc&&s.cafcc[k])||{};
+    const active=!!c.active;
+    const usesLeft=Number.isFinite(+c.usesLeft)?+c.usesLeft:(active?0:1);
+    return {active,usesLeft};};
+  return {squad:ids(s.squad,15),xi:ids(s.xi,11),bench:ids(s.bench,4),
+    captain:typeof s.captain==='string'?s.captain:null,
+    vice:typeof s.vice==='string'?s.vice:null,
+    tripleGroups:chip('tripleGroups'),tripleKO:chip('tripleKO')};
+}
+/* A triple whose use was spent but which is not active was lost by the
+   app's confirm-transfers deactivation (a deliberate toggle-off refunds
+   usesLeft, so it never looks like this). Re-arm it. A chip already
+   consumed in an earlier locked round is expired, never re-armed. */
+function cafccRepairTriple(prev,snap,consumed,upcomingRound){
+  const repaired=[];
+  for(const k of ['tripleGroups','tripleKO']){
+    const c=snap[k];if(!c||c.active||c.usesLeft>0)continue;
+    if(consumed&&consumed[k]!=null&&consumed[k]<upcomingRound)continue;
+    if(prev&&!prev[k].active&&prev[k].usesLeft<=0)continue; // already known spent
+    c.active=true;repaired.push(k);
+  }
+  return repaired;
+}
+function cafccTripleForRound(snap,round,consumed){
+  const k=round<=6?'tripleGroups':'tripleKO';
+  if(consumed&&consumed[k]!=null&&consumed[k]<round)return null;
+  const c=snap&&snap[k];if(!c)return null;
+  if(c.active)return k;
+  /* Pre-fix state with the use spent and no active flag: the lost-triple
+     complaint. Count it for this round (and record it consumed in the
+     lock) instead of leaving the participant without his x3. */
+  if(c.usesLeft<=0)return k;
+  return null;
+}
+async function cafccConsumedChips(userId){
+  const out={};
+  for(const r of await dbAll('SELECT round,snapshot FROM cafcc_locks WHERE user_id=? ORDER BY round',[userId])){
+    let snap;try{snap=JSON.parse(r.snapshot);}catch(e){continue;}
+    const k=cafccTripleForRound(snap,+r.round,out);
+    if(k&&out[k]==null)out[k]=+r.round;
+  }
+  return out;
+}
+async function cafccLockSnapshot(userId,round,window,fallbackSnap){
+  const row=await dbGet('SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',[userId,round]);
+  if(row){try{return JSON.parse(row.snapshot);}catch(e){}}
+  let snap=null;
+  if(window){
+    const h=await dbGet(`SELECT snapshot FROM cafcc_history
+      WHERE user_id=? AND at<=? ORDER BY at DESC LIMIT 1`,[userId,window.deadline]);
+    if(h){try{snap=JSON.parse(h.snapshot);}catch(e){}}
+  }
+  if(!snap)snap=fallbackSnap;
+  if(snap&&Date.now()>((window&&window.deadline)||0)){
+    await dbRun(`INSERT INTO cafcc_locks(user_id,round,snapshot,locked_at)
+      VALUES(?,?,?,?) ON CONFLICT(user_id,round) DO NOTHING`,
+      [userId,round,JSON.stringify(snap),now()]);
+    const fresh=await dbGet('SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',[userId,round]);
+    if(fresh){try{return JSON.parse(fresh.snapshot);}catch(e){}}
+  }
+  return snap;
+}
+/* Record a cafcc state save: snapshot it for deadline locking, repair a
+   lost triple in the stored state (so the app shows x3 on next open via
+   pullSync), and revert captain/triple/squad edits made while the round
+   is locked back to the frozen snapshot, refunding a triple armed late. */
+async function cafccRecordState(userId,stateObj){
+  const snap=cafccSnapshotFromState(stateObj);
+  let live=null,window=null;
+  try{live=await cafccLive.getLive();
+    window=cafccRoundWindow(live,live.currentRound||3);}catch(e){}
+  const consumed=await cafccConsumedChips(userId);
+  const upcoming=window?(Date.now()>window.end?window.round+1:window.round):3;
+  const prevRow=await dbGet(`SELECT snapshot FROM cafcc_history
+    WHERE user_id=? ORDER BY at DESC LIMIT 1`,[userId]);
+  let prev=null;if(prevRow){try{prev=JSON.parse(prevRow.snapshot);}catch(e){}}
+  const repaired=cafccRepairTriple(prev,snap,consumed,upcoming);
+  let raw=stateObj,changed=repaired.length>0,locked=false;
+  if(changed&&raw&&typeof raw==='object'){
+    raw=JSON.parse(JSON.stringify(raw));raw.cafcc=raw.cafcc||{};
+    for(const k of repaired)raw.cafcc[k]={...(raw.cafcc[k]||{}),active:true,usesLeft:0};
+  }
+  if(window&&Date.now()>window.deadline&&Date.now()<window.end){
+    locked=true;
+    const lockSnap=await cafccLockSnapshot(userId,window.round,window,prev||snap);
+    if(lockSnap){
+      const differs=JSON.stringify([snap.squad,snap.xi,snap.bench,snap.captain,snap.vice,
+        snap.tripleGroups.active,snap.tripleKO.active])!==
+        JSON.stringify([lockSnap.squad,lockSnap.xi,lockSnap.bench,lockSnap.captain,
+        lockSnap.vice,lockSnap.tripleGroups.active,lockSnap.tripleKO.active]);
+      if(differs){
+        raw=JSON.parse(JSON.stringify(raw||{}));
+        raw.squad=lockSnap.squad;raw.xi=lockSnap.xi;raw.bench=lockSnap.bench;
+        raw.captain=lockSnap.captain;raw.vice=lockSnap.vice;
+        raw.cafcc=raw.cafcc||{};
+        for(const k of ['tripleGroups','tripleKO'])
+          raw.cafcc[k]={...(raw.cafcc[k]||{}),active:lockSnap[k].active,
+            usesLeft:lockSnap[k].usesLeft};
+        changed=true;
+      }
+      Object.assign(snap,JSON.parse(JSON.stringify(lockSnap)));
+    }
+  }
+  await dbRun('INSERT INTO cafcc_history(user_id,at,snapshot) VALUES(?,?,?)',
+    [userId,now(),JSON.stringify(snap)]);
+  await dbRun('DELETE FROM cafcc_history WHERE user_id=? AND at<?',
+    [userId,now()-180*86400e3]);
+  return {state:raw,changed,locked,repaired};
+}
 let cafccRecomputeAt=0,cafccRecomputeKey='',cafccRecomputing=null;
-async function recomputeCafccLeague(force){
-  if(cafccRecomputing)return cafccRecomputing;
+async function recomputeCafccLeague(force,liveOverride){
+  if(cafccRecomputing&&!liveOverride)return cafccRecomputing;
   const run=(async()=>{
     const seeds=await dbAll(
       'SELECT name,pts,claimed_by FROM seed_people WHERE claimed_by IS NOT NULL');
@@ -851,20 +1014,19 @@ async function recomputeCafccLeague(force){
     for(const r of await dbAll(
       "SELECT user_id,state FROM states WHERE comp_id='cafcc'"))
       states.set(r.user_id,r.state);
-    const withSquad=seeds.filter(s=>{
-      try{const st=JSON.parse(states.get(s.claimed_by)||'{}');
-        return Array.isArray(st.squad)&&st.squad.length>=11;}catch(e){return false;}});
-    if(!withSquad.length)return {updated:0,skipped:'no-squads'};
     const manual=await cafccManualData();
-    const key=String(manual.updatedAt||'');
-    if(!force&&key===cafccRecomputeKey&&Date.now()-cafccRecomputeAt<60000)
-      return {updated:0,skipped:'cached'};
-    const live=mergeCafccManual(await cafccLive.getLive(),manual);
+    const live=mergeCafccManual(liveOverride||await cafccLive.getLive(),manual);
     const round=live.currentRound||3;
     if(round<3||!live.matches||!live.matches.length||!live.players.length)
       return {updated:0,skipped:'no-live'};
+    const window=cafccRoundWindow(live,round);
+    const histMax=await dbGet('SELECT MAX(at) AS m FROM cafcc_history');
+    const key=[manual.updatedAt||'',live.updatedAt||'',round,
+      histMax&&histMax.m||''].join('|');
+    if(!force&&key===cafccRecomputeKey)
+      return {updated:0,skipped:'cached',round};
     const byId=new Map(CAFCC_CATALOG.map(p=>[p.id,p]));
-    const roundPts=new Map();
+    const roundPts=new Map(),roundMins=new Map();
     for(const fp of live.players){
       const teamId=CAFCC_TEAMS[cafccNorm(fp.teamName)]||null;
       const target=cafccNorm(fp.name);
@@ -877,22 +1039,44 @@ async function recomputeCafccLeague(force){
       if(!best||bestScore<70)continue;
       const st=(fp.rounds||{})[round];
       roundPts.set(best.id,st?cafccMatchPoints(best.pos,st):0);
+      roundMins.set(best.id,st?(st.minutes||0):0);
+    }
+    /* Which teams have finished their match this round (vice-captain
+       only steps in once the captain's match is over with 0 minutes). */
+    const teamPost=new Set();
+    for(const m of live.matches){
+      if(m.round!=null&&+m.round!==round)continue;
+      if(m.state!=='post')continue;
+      for(const nm of [m.home,m.away]){
+        const tid=CAFCC_TEAMS[cafccNorm(nm)];if(tid)teamPost.add(tid);
+      }
     }
     let updated=0;
-    for(const seed of withSquad){
-      let s; try{s=JSON.parse(states.get(seed.claimed_by));}catch(e){continue;}
-      const squad=(s.squad||[]).filter(id=>byId.has(id));
+    for(const seed of seeds){
+      const fallback=cafccSnapshotFromState(states.get(seed.claimed_by)||'{}');
+      const consumed=await cafccConsumedChips(seed.claimed_by);
+      const snap=await cafccLockSnapshot(seed.claimed_by,round,window,fallback);
+      if(!snap)continue;
+      const squad=(snap.squad||[]).filter(id=>byId.has(id));
       if(squad.length<11)continue; /* synthetic/incomplete: keep client pts */
       const ptsOf=id=>roundPts.get(id)||0;
-      const xi=(s.xi||[]).filter(id=>byId.has(id));
-      const bench=(s.bench||[]).filter(id=>byId.has(id));
-      const cap=s.captain&&byId.has(s.captain)?ptsOf(s.captain):0;
-      const triple=!!(s.cafcc&&((s.cafcc.tripleGroups||{}).active||
-        (s.cafcc.tripleKO||{}).active));
+      const xi=(snap.xi||[]).filter(id=>byId.has(id));
+      const bench=(snap.bench||[]).filter(id=>byId.has(id));
+      /* Captain frozen in the snapshot; vice only if the captain is not
+         starting, or his match finished and he played 0 minutes. */
+      let effCap=xi.includes(snap.captain)?snap.captain
+        :(xi.includes(snap.vice)?snap.vice:null);
+      if(effCap&&effCap===snap.captain&&xi.includes(snap.vice)&&snap.vice!==snap.captain){
+        const capTeam=byId.get(effCap).team;
+        if(teamPost.has(capTeam)&&(roundMins.get(effCap)||0)===0)effCap=snap.vice;
+      }
+      const triple=cafccTripleForRound(snap,round,consumed);
+      const mult=triple?3:2;
       let gwPoints;
       if(xi.length>=11)
         gwPoints=xi.reduce((a,id)=>a+ptsOf(id),0)+
-          Math.ceil(bench.reduce((a,id)=>a+ptsOf(id),0)/2)+cap*(triple?2:1);
+          Math.ceil(bench.reduce((a,id)=>a+ptsOf(id),0)/2)+
+          (effCap?ptsOf(effCap)*(mult-1):0);
       else gwPoints=squad.reduce((a,id)=>a+ptsOf(id),0);
       const total=+seed.pts+gwPoints;
       await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
@@ -908,10 +1092,11 @@ async function recomputeCafccLeague(force){
     }
     cafccRecomputeAt=Date.now();cafccRecomputeKey=key;
     if(updated)broadcast('people',{compId:'cafcc'});
-    return {updated,round};
+    return {updated,round,deadline:window?window.deadline:null,
+      locked:!!(window&&Date.now()>window.deadline&&Date.now()<window.end)};
   })();
-  cafccRecomputing=run;
-  try{return await run;}finally{cafccRecomputing=null;}
+  if(!liveOverride)cafccRecomputing=run;
+  try{return await run;}finally{if(!liveOverride)cafccRecomputing=null;}
 }
 async function recomputeCafccSafe(force){
   try{return await recomputeCafccLeague(force);}
@@ -1055,6 +1240,25 @@ async function participantSquad(compId,key){
   const row=await dbGet('SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
     [userId,compId]);
   const squad=row?publicSquadState(compId,row.state):null;
+  if(compId==='cafcc'&&squad){
+    /* Show the frozen deadline snapshot (captain/vice/triple as scored),
+       not later edits. Extra fields are ignored by the installed app. */
+    const lock=await dbGet(`SELECT round,snapshot FROM cafcc_locks
+      WHERE user_id=? ORDER BY round DESC LIMIT 1`,[userId]);
+    if(lock){
+      try{
+        const snap=JSON.parse(lock.snapshot);
+        const consumed=await cafccConsumedChips(userId);
+        const triple=cafccTripleForRound(snap,+lock.round,consumed);
+        squad.squad=snap.squad;squad.xi=snap.xi;squad.bench=snap.bench;
+        squad.captain=snap.captain;squad.vice=snap.vice;
+        squad.cafcc={tripleGroups:{active:triple==='tripleGroups'},
+          tripleKO:{active:triple==='tripleKO'}};
+        squad.captainMultiplier=triple?3:2;
+        squad.lockedRound=+lock.round;
+      }catch(e){}
+    }
+  }
   const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
   return {person,squad:has?squad:null,
     reason:has?null:'no-squad',updatedAt:row?row.updated_at:null};
@@ -1384,17 +1588,26 @@ const server=http.createServer(async(req,res)=>{
     if(sm&&req.method==='PUT'){
       const b=await readBody(req);
       const compId=decodeURIComponent(sm[1]).slice(0,40);
-      const updatedAt=+b.updatedAt||now();
+      let updatedAt=+b.updatedAt||now();
+      let stateToStore=b.state??{},cafccInfo=null;
+      if(compId==='cafcc'&&stateToStore&&typeof stateToStore==='object'){
+        try{cafccInfo=await cafccRecordState(user.id,stateToStore);
+          if(cafccInfo.changed){stateToStore=cafccInfo.state;
+            updatedAt=Math.max(updatedAt,now());}
+        }catch(e){console.error('cafcc state record failed',e);}
+      }
       const cur=await dbGet('SELECT updated_at FROM states WHERE user_id=? AND comp_id=?',
         [user.id,compId]);
       if(!cur||updatedAt>=cur.updated_at){
         await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at) VALUES(?,?,?,?)
           ON CONFLICT(user_id,comp_id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at`,
-          [user.id,compId,JSON.stringify(b.state??{}),updatedAt]);
+          [user.id,compId,JSON.stringify(stateToStore),updatedAt]);
       }
       if(compId==='cafcc')await recomputeCafccSafe(true);
       broadcast('state',{userId:user.id,compId});
-      return send(res,200,{ok:true});
+      return send(res,200,{ok:true,
+        repaired:!!(cafccInfo&&cafccInfo.changed),
+        locked:!!(cafccInfo&&cafccInfo.locked)});
     }
     if(p==='/me/points'&&req.method==='POST'){
       const b=await readBody(req);
@@ -1473,4 +1686,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
