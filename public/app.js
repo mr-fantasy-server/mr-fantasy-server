@@ -992,10 +992,19 @@ window.crestHtml=function(teamId,small,cid){
 };
 function gwGoalsOf(p){return p.gwGoals!=null?p.gwGoals:((p.matchStats&&p.matchStats.goals)||0);}
 function gwAssistsOf(p){return p.gwAssists!=null?p.gwAssists:((p.matchStats&&p.matchStats.assists)||0);}
+/* Captain multiplier as calculated in totalPoints: ×2 every round,
+   ×3 when triple captain is active (cafcc chips or the tc chip). */
+function captainMult(c,s){
+  if(!s)return 1;
+  if(isCafcc(c)){const cf=ensureCafcc(s);return (cf.tripleGroups.active||cf.tripleKO.active)?3:2;}
+  return (s.chips&&s.chips.tc&&s.chips.tc.active)?3:2;
+}
 function cardHtml(c,p,opts={}){
   const s=opts.state;const live=isLive(c,p.team);
   const price=opts.price!=null?opts.price:p.price;
-  const badge=opts.badgeText?`<span class="badge mult">${esc(opts.badgeText)}</span>`:(s&&s.captain===p.id?'<span class="badge">C</span>':(s&&s.vice===p.id?'<span class="badge">V</span>':''));
+  const isCap=!!(s&&s.captain===p.id);
+  const capMult=isCap?captainMult(c,s):1;
+  const badge=opts.badgeText?`<span class="badge mult">${esc(opts.badgeText)}</span>`:(isCap?`<span class="badge mult">C ×${capMult}</span>`:(s&&s.vice===p.id?'<span class="badge">V</span>':''));
   /* Points tab only: goal/assist marks + a professional glow effect in the
      card background when the player scored/assisted this round. The card
      shape, photo/shirt, name and points stay exactly as they are. */
@@ -1009,7 +1018,7 @@ function cardHtml(c,p,opts={}){
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
     <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
-    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:gwPoints(c,p)} ${opts.pointsLabel||t().pts}</div>`:''}
+    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:(isCap?`${gwPoints(c,p)*capMult} (${gwPoints(c,p)}×${capMult})`:gwPoints(c,p))} ${opts.pointsLabel||t().pts}</div>`:''}
   </div>`;
 }
 function pitchHtml(c,s,mode){
@@ -1230,7 +1239,8 @@ window.playerTap=function(id,mode){
     const total=gwPoints(c,p);
     breakdown='<h4>تفصيل نقط الجولة</h4>'+(lines.length?
       lines.map(l=>`<div class="flex" style="justify-content:space-between"><span>${esc(l.label)}</span><b>${l.pts>0?'+':''}${l.pts}</b></div>`).join('')+
-      `<div class="flex" style="justify-content:space-between;border-top:1px solid var(--line,#444);margin-top:6px;padding-top:6px"><b>المجموع</b><b>${total}</b></div>`
+      `<div class="flex" style="justify-content:space-between;border-top:1px solid var(--line,#444);margin-top:6px;padding-top:6px"><b>المجموع</b><b>${total}</b></div>`+
+      (s.captain===id?`<div class="flex" style="justify-content:space-between"><span>كابتن ×${captainMult(c,s)}</span><b>${total*captainMult(c,s)}</b></div>`:'')
       :`<p class="note">نقط الجولة دي ${total}، وتفصيلها بالإحصائيات هيظهر أول ما توصل إحصائيات الماتش.</p>`);
     if(lines.length)breakdown+='<p class="note">النقط الحية من الإحصائيات السهلة المؤكدة بس: أهداف وأسيست وكلين شيت وبطاقات ودقائق وتصديات وهدف عكسي وضربة جزاء ضائعة أو متصدى لها.</p>';
   }
