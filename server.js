@@ -371,12 +371,36 @@ function cleanManualPlayers(list){
    where a manual assist (own-goal / penalty-won) adds on top. A manual
    player missing from the live feed is added so the app still scores
    him; the app matches by latin name + team. */
+/* Manual names that differ from the ESPN roster name for the same
+   player (owner-confirmed similar names, 2026-12-21/22). Keyed by
+   normalized manual name, valued by normalized ESPN name. Without
+   this the manual record stays separate with minutes 0 and, coming
+   last in the feed, overwrites the ESPN record in the app and in
+   the league recompute, wiping minutes/goals/assists/clean sheet. */
+const CAFCC_MANUAL_ALIASES={
+  'fernando lopes de almeida':'fernandinho',
+  'tchimba':'dago tshibamba samu',
+  'pascal missindo':'pascal gaudence msindo',
+  'sidi diara':'sidy diarra',
+  'yona jeffrey':'yonna geoffrey amosi',
+  'hamad':'said hemed',
+  'tylo sanger':'tylo jordan sanger',
+  'mokhtar ndiaye':'mouctar ndiaye',
+  'abdoul ouattara':'abdoul fatahou ouattara'};
 function mergeCafccManual(live,manual){
   const rounds=(manual&&manual.rounds)||{};
   const roundNums=Object.keys(rounds).map(Number).filter(r=>r>=3);
   if(!roundNums.length)return live;
   const players=(live.players||[]).map(p=>({...p,rounds:{...(p.rounds||{})}}));
-  const keyOf=(name,team)=>String(name||'').toLowerCase()+'|'+String(team||'').toLowerCase();
+  /* Team-name variants must merge, not duplicate: the owner posts
+     e.g. "Maniema Union" / "Black Bulls" / "Primeiro de Agosto"
+     while ESPN says "AS Maniema Union" / "Associacao Black Bulls" /
+     "CD Primeiro de Agosto". Key by normalized name + team id. */
+  const teamKey=team=>CAFCC_TEAMS[cafccNorm(team)]||cafccNorm(team);
+  const keyOf=(name,team)=>{
+    const n=cafccNorm(name);
+    return (CAFCC_MANUAL_ALIASES[n]||n)+'|'+teamKey(team);
+  };
   const byKey=new Map(players.map(p=>[keyOf(p.name,p.teamName),p]));
   for(const r of roundNums){
     for(const mp of rounds[r]||[]){
@@ -805,7 +829,60 @@ cafcc-user-add-34|Karim Fouad|10207|2
 cafcc-user-add-35|Hamad|131549|2
 cafcc-user-add-36|António Mabiná|19159|3
 cafcc-user-add-37|Salah Eddin Efrit|19159|3
-cafcc-user-add-38|Amadou Traore|21800|2`.split('\n').map(l=>{const[id,latin,team,pos]=l.split('|');
+cafcc-user-add-38|Amadou Traore|21800|2
+cafcc-user-8|غاتان لاورا|21801|4
+cafcc-user-16|جون مانو|131551|4
+cafcc-user-23|روبسون|19159|4
+cafcc-user-44|عبدولاي غوي|21800|4
+cafcc-user-105|توفيق رازكو|21801|3
+cafcc-user-107|أشرف الحباسي|21801|3
+cafcc-user-128|عبدالسليمان|131551|3
+cafcc-user-134|محمد عبدالله|10207|3
+cafcc-user-139|محمد سكرابي|8380|3
+cafcc-user-170|مابيلسون|19159|3
+cafcc-user-172|باسكال|22425|3
+cafcc-user-174|فيديل دي سوزا|22425|3
+cafcc-user-191|كاليبي ياندا|19159|3
+cafcc-user-193|إسبيرنيا|19159|3
+cafcc-user-206|إبراهيم كوليبالي|21800|3
+cafcc-user-211|درامان كامبو|131549|3
+cafcc-user-214|سيدو ساكو|131549|3
+cafcc-user-229|خليل اللومي|8380|3
+cafcc-user-230|نور القروي|8380|3
+cafcc-user-232|كاباكا|10207|3
+cafcc-user-293|مابيلي|19159|2
+cafcc-user-313|مهدي المشخشخ|8618|2
+cafcc-user-321|آدم سعيدي|8380|2
+cafcc-user-327|عبدالله خيري|131551|2
+cafcc-user-338|أرستيد كالي|22429|2
+cafcc-user-348|إبراهيم ديالو|21800|2
+cafcc-user-362|فيرناندو تشابوكو|22425|2
+cafcc-user-363|دومينغوس مكانزا|22425|2
+cafcc-user-374|أرناني|22425|1
+cafcc-user-385|أنتوني مبيمبا|131551|1
+cafcc-user-391|أوغستو أركانجو|22425|1
+cafcc-user-398|جابين تيمبو|8062|1
+cafcc-user-401|عمر كوليبالي|21800|1
+cafcc-user-add-1|بانجا أرنود|21806|4
+cafcc-user-add-2|Mohamed Lamine Ouattara|21806|4
+cafcc-user-add-3|جوناثان مادا|8062|3
+cafcc-user-add-4|ويلفريد سيكانيكي|8062|3
+cafcc-user-add-5|مانكيندا|20853|3
+cafcc-user-add-6|Barclet Bakadi|22429|3
+cafcc-user-add-8|زيد يحيى|131551|3
+cafcc-user-add-9|سيفومبا|22348|3
+cafcc-user-add-10|Saziso Magawana|22348|3
+cafcc-user-add-11|بوكانغ موكوانا|22348|3
+cafcc-user-add-13|Adam Yusuph|131549|3
+cafcc-user-add-14|بومي نزاو|131549|3
+cafcc-user-add-15|جيمس موشينغا|131549|3
+cafcc-user-add-17|مولت أوتينغا|22429|3
+cafcc-user-add-20|Haythem Elkouacheur|20853|2
+cafcc-user-add-21|سيماوا ديانزينزا|19159|2
+cafcc-user-add-23|Klousseh Agbozo|21806|2
+cafcc-user-add-24|Ahounga Mathieu Djakale|22429|2
+cafcc-user-add-26|Abdoulaye Sissoko|21800|2
+`.split('\n').map(l=>{const[id,latin,team,pos]=l.split('|');
   return {id,latin,team,pos:+pos};});
 const CAFCC_TEAMS={'al ahly':'10207','al ahly sc':'10207','raja casablanca':'8618',
   'as far':'21801','as far rabat':'21801','far rabat':'21801','azam':'131551',
@@ -1026,7 +1103,7 @@ async function recomputeCafccLeague(force,liveOverride){
     if(!force&&key===cafccRecomputeKey)
       return {updated:0,skipped:'cached',round};
     const byId=new Map(CAFCC_CATALOG.map(p=>[p.id,p]));
-    const roundPts=new Map(),roundMins=new Map();
+    const roundPts=new Map(),roundMins=new Map(),roundScore=new Map();
     for(const fp of live.players){
       const teamId=CAFCC_TEAMS[cafccNorm(fp.teamName)]||null;
       const target=cafccNorm(fp.name);
@@ -1037,6 +1114,11 @@ async function recomputeCafccLeague(force,liveOverride){
         if(score>bestScore){bestScore=score;best=p;}
       }
       if(!best||bestScore<70)continue;
+      /* A weaker name match must never overwrite a stronger one for
+         the same catalog player (e.g. Mohamed Lamine Ouattara, 70,
+         overwriting Abdoul Fatahou Ouattara, 100). */
+      if(bestScore<=(roundScore.get(best.id)||0))continue;
+      roundScore.set(best.id,bestScore);
       const st=(fp.rounds||{})[round];
       roundPts.set(best.id,st?cafccMatchPoints(best.pos,st):0);
       roundMins.set(best.id,st?(st.minutes||0):0);
