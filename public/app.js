@@ -2601,7 +2601,7 @@ function personRowHtml(cid,m,i,extraCells){
     <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(renameMohamedRmName(m.name),m.avatar)}${esc(renameMohamedRmName(m.name))}${me?' ⭐':''}<span class="viewHint">👁️</span></span></td>
     ${extraCells!=null?extraCells:`<td><b>${m.pts}</b></td>`}</tr>`;
 }
-window.viewParticipant=async function(cid,key){
+window.viewParticipant=async function(cid,key,roundIdx){
   const ar=settings.lang==='ar';
   openSheet(`<h3>👕 ${ar?'جارٍ تحميل التشكيلة…':'Loading squad…'}</h3>`);
   let data;
@@ -2612,6 +2612,34 @@ window.viewParticipant=async function(cid,key){
     return;
   }
   const m=data.person||{};
+  /* Round selector (owner request 2026-12-22): previous round's
+     frozen squad + points, current round, and the next-round team
+     being prepared — each labelled, never mixed. Default is the
+     latest previous/current round, not the next-round team. */
+  const rounds=Array.isArray(data.rounds)?data.rounds:[];
+  let rIdx=roundIdx!=null?+roundIdx:-1;
+  if(rIdx<0||rIdx>=rounds.length){
+    rIdx=rounds.length-1;
+    while(rIdx>0&&rounds[rIdx].label==='next')rIdx--;
+  }
+  const selRound=rounds[rIdx]||null;
+  if(selRound){
+    if(selRound.squad)data.squad=selRound.squad;
+    else if(roundIdx!=null)data.squad=null;
+    m.gwPoints=selRound.total;
+    if(cid.startsWith('challenges')&&data.squad&&selRound.total!=null){
+      data.squad.history=data.squad.history||{};
+      data.squad.history[selRound.round]=selRound.total;
+    }
+  }
+  const roundLabel=r=>r.label==='previous'?(ar?'الجولة اللي فاتت':'Previous round')
+    :r.label==='next'?(ar?'الجولة اللي جاية':'Next round')
+    :(ar?'الجولة الحالية':'Current round');
+  const selector=rounds.length>1?`<div class="flex mt" style="align-items:center;justify-content:space-between;gap:8px">
+    <button class="btn ghost" ${rIdx<=0?'disabled':''} onclick="viewParticipant('${cid}',this.dataset.key,${rIdx-1})" data-key="${esc(key)}">‹</button>
+    <b>${roundLabel(selRound)} · ${ar?'جولة':'Round'} ${esc(String(selRound.round))}${selRound.total!=null?' · '+selRound.total+' '+(ar?'نقطة':'pts'):''}</b>
+    <button class="btn ghost" ${rIdx>=rounds.length-1?'disabled':''} onclick="viewParticipant('${cid}',this.dataset.key,${rIdx+1})" data-key="${esc(key)}">›</button>
+  </div>`:(selRound?`<p class="note mt"><b>${roundLabel(selRound)} · ${ar?'جولة':'Round'} ${esc(String(selRound.round))}</b></p>`:'');
   const head=`<div class="flex" style="align-items:center;gap:10px">${avatarHtml(m.name,m.avatar,'big')}
     <div><h3 style="margin:0">${esc(m.name||'')}</h3>
     <p class="note" style="margin:2px 0">${cid.startsWith('challenges')?(ar?'اختياراته في التحديات':'His challenge picks'):(ar?'تشكيلته':'His squad')}</p></div></div>`;
@@ -2619,7 +2647,7 @@ window.viewParticipant=async function(cid,key){
     const why=data.reason==='unclaimed'
       ?(ar?'لسه ما استلمش صفه في الدوري، فتشكيلته مش ظاهرة لسه. نقطته المسجلة: ':'Has not claimed his league row yet. Recorded points: ')
       :(ar?'لسه ما دخلش تشكيلته في البرنامج. نقطته: ':'Has not entered a squad yet. Points: ');
-    openSheet(`${head}<div class="stats mt"><div class="stat"><b>${m.pts??0}</b><span>${t().total}</span></div></div>
+    openSheet(`${head}${selector}<div class="stats mt"><div class="stat"><b>${m.pts??0}</b><span>${t().total}</span></div></div>
       <p class="note mt">${why}<b>${m.pts??0}</b></p>`);
     return;
   }
@@ -2653,7 +2681,7 @@ window.viewParticipant=async function(cid,key){
         pointsLabel:ar?'نقطة تحدي':'chal. pts',
         subLabel:challengeCompName(cc),onclick:`profileIn('${e.comp}','${e.id}')`});
     };
-    openSheet(`${head}
+    openSheet(`${head}${selector}
       <div class="stats mt">
         <div class="stat"><b>${m.pts??0}</b><span>${ar?'مجموع نقط التحديات':'Challenge total'}</span></div>
         <div class="stat"><b>${weekTotal}</b><span>${ar?'نقط تحدي الأسبوع':'This week'}</span></div>
@@ -2669,9 +2697,9 @@ window.viewParticipant=async function(cid,key){
   if(cid!=='cafcc')await refreshLeagueScoring(cid,true);
   const s=sanitizeState(c,data.squad);
   const playerPoints=(data.squad&&data.squad.playerPoints)||null;
-  const gwPts=m.gwPoints!=null?m.gwPoints:totalPoints(c,s);
+  const gwPts=m.gwPoints!=null?m.gwPoints:(selRound&&selRound.label==='next'?'—':totalPoints(c,s));
   const capP=s.captain?playerOf(c,s.captain):null;
-  openSheet(`${head}
+  openSheet(`${head}${selector}
     <div class="stats mt">
       <div class="stat"><b>${m.pts??0}</b><span>${t().total}</span></div>
       <div class="stat"><b>${gwPts}</b><span>${ar?'نقط الجولة':'Round points'}</span></div>
