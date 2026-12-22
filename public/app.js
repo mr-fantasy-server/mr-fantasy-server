@@ -2230,6 +2230,8 @@ let h2hRound=null;
 function cafccH2hHtml(c,s){
   const h=c.userData.h2h;if(!h)return '';
   const cf=ensureCafcc(s);cf.h2hScores=cf.h2hScores||{};
+  /* Display rename 2026-12-22: keep locally saved H2H scores under the new name. */
+  for(const rd of Object.values(cf.h2hScores)){if(rd&&rd['محمد ار ام']!=null&&rd['محمد Rm']==null){rd['محمد Rm']=rd['محمد ار ام'];delete rd['محمد ار ام'];}}
   const rounds=h.rounds;
   if(h2hRound==null||!rounds.some(r=>r.round===h2hRound))h2hRound=rounds[0].round;
   const st={};h.participants.forEach(n=>st[n]={name:n,played:0,won:0,drawn:0,lost:0,ptsFor:0,h2hPts:0});
