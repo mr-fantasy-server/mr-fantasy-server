@@ -767,6 +767,15 @@ async function refreshLeagueScoring(cid,force){
   try{
     const data=await apiFetch('/scoring/'+encodeURIComponent(cid)+'/current');
     if(!data||!data.ok)return; /* source down: keep last points */
+    c.scoringPhase=data.phase||null;c.scoringNextStart=data.nextStart||null;
+    if(data.phase&&data.phase!=='live'){
+      /* Between rounds: no points shown, finished round cleared. */
+      for(const pl of c.players){pl.liveGwPoints=0;pl.matchStats=null;
+        pl.pointsBreakdown=[];pl.gwGoals=0;pl.gwAssists=0;}
+      c.scoringActive=true;
+      if(compId===cid)render();
+      return;
+    }
     if(!data.active){c.scoringActive=false;return;} /* before activation: old points stay */
     const seen=new Set();
     for(const [id,row] of Object.entries(data.players||{})){
@@ -1079,19 +1088,30 @@ function nextRoundStart(c,afterMs){
   const r=derivedRounds(c).find(x=>x.start.getTime()>afterMs);
   return r?r.start:null;
 }
-/* Owner's rule: a brand-new team's «نقاطي» does not open, and shows
-   no points, until the next round actually starts — points shown
-   before that are meaningless. Teams that already existed before
-   this rule (no teamCreatedAt) and claimed Confederation
-   participants entering the squad they already had are not gated. */
+/* Owner's rule (generalised 2026-12-22): «نقاطي» does not open and
+   shows no points until a round actually starts — for a brand-new
+   team, and for every team between a finished round and the next
+   one. The finished round's points are not shown as current. */
 function pointsGate(c,s,nowMs){
   if(!isComplete(c,s))return{locked:true,building:true};
-  if(isCafcc(c)&&currentProfile.claimedParticipant)return{locked:false};
-  if(!s.teamCreatedAt)return{locked:false};
-  const opensAt=nextRoundStart(c,s.teamCreatedAt);
   const now=nowMs==null?Date.now():nowMs;
-  if(opensAt&&now<opensAt.getTime())return{locked:true,opensAt};
-  return{locked:false,opensAt};
+  const rounds=derivedRounds(c);
+  const started=rounds.filter(r=>r.start.getTime()<=now);
+  const last=started[started.length-1]||null;
+  const next=rounds.find(r=>r.start.getTime()>now)||null;
+  /* Between a finished round and the next: locked for everyone. */
+  if(last&&now>last.end.getTime()&&next)
+    return{locked:true,opensAt:next.start,reason:'between'};
+  /* Brand-new team: locked until the first round that starts after
+     it was created (claimed Confederation squads never get a
+     teamCreatedAt, so their existing team is not treated as new). */
+  if(s.teamCreatedAt){
+    const opensAt=nextRoundStart(c,s.teamCreatedAt);
+    if(opensAt&&now<opensAt.getTime())
+      return{locked:true,opensAt,reason:'new'};
+  }
+  if(!last&&next)return{locked:true,opensAt:next.start,reason:'before'};
+  return{locked:false};
 }
 /* Confederation points view: the server freezes the squad at the
    deadline and scores that; edits after the deadline belong to the
@@ -1448,7 +1468,7 @@ function render(){
       body=`<div class="panel" style="text-align:center;padding:28px 16px">
         <div style="font-size:44px">🔒</div>
         <h3>${settings.lang==='ar'?'نقاطي هتتفتح مع بداية الجولة':'My Points opens when the round starts'}</h3>
-        <p class="note">${settings.lang==='ar'?('فريقك جديد، ونقطه هتبدأ تتحسب وتظهر من أول ماتش في الجولة الجاية'+(when?' ('+when+')':'')+'. لحد ما الجولة تبدأ رتّب تشكيلتك والكابتن من «فريقي».'):('Your team is new — its points start counting and showing from the first match of the next round'+(when?' ('+when+')':'')+'. Until then, set your lineup and captain in My Team.')}</p>
+        <p class="note">${settings.lang==='ar'?('النقاط هتبدأ تتحسب وتظهر من أول ماتش في الجولة الجاية'+(when?' ('+when+')':'')+'. لحد ما الجولة تبدأ رتّب تشكيلتك والكابتن من «فريقي».'):('Points start counting and showing from the first match of the next round'+(when?' ('+when+')':'')+'. Until then, set your lineup and captain in My Team.')}</p>
         <button class="btn gold" onclick="go('team')">${t().team}</button></div>`;
     }else{
     const vs=pointsViewState(c,s);
@@ -2535,7 +2555,7 @@ function personRowHtml(cid,m,i,extraCells){
   const me=(currentProfile.claimedParticipant&&m.name===currentProfile.claimedParticipant)||
     (currentProfile.name&&m.name===currentProfile.name);
   return `<tr class="personRow" data-key="${esc(key)}" onclick="viewParticipant('${cid}',this.dataset.key)" title="دوس تشوف تشكيلته ونقطه">
-    <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(m.name,m.avatar)}${esc(m.name)}${me?' ⭐':''}<span class="viewHint">👁️</span></span></td>
+    <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(renameMohamedRmName(m.name),m.avatar)}${esc(renameMohamedRmName(m.name))}${me?' ⭐':''}<span class="viewHint">👁️</span></span></td>
     ${extraCells!=null?extraCells:`<td><b>${m.pts}</b></td>`}</tr>`;
 }
 window.viewParticipant=async function(cid,key){
@@ -2632,7 +2652,7 @@ function leaguesHtml(c,s){
     const title=isCafcc(c)?'🏆 دوري الكونفدرالية — الترتيب العام'
       :'🏆 '+(ar?'ترتيب الدوري':'League standings')+' — '+esc(challengeCompName(c));
     classic=`<div class="panel"><h3>${title}</h3>
-      <p class="note">🌐 ${ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points'}</p>
+      <p class="note">🌐 ${srv&&srv.phase&&srv.phase!=='live'&&!isCafcc(c)?(ar?'الجولة خلصت، والنقاط هتفتح مع بداية الجولة الجاية':'Round finished — points open when the next round starts'):(ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points')}</p>
       <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
       ${people.map((m,i)=>personRowHtml(c.id,m,i)).join('')}</table></div>`;
   }else if(!isCafcc(c)){
