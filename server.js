@@ -298,6 +298,11 @@ async function initDb(){
       (SELECT 1 FROM h2h_scores h WHERE h.round=h2h_scores.round AND h.name=?)`,
       [newName,oldName,newName]);
     await dbRun('DELETE FROM h2h_scores WHERE name=?',[oldName]);
+    /* Owner (2026-12-22): the new name everywhere, no exception. The
+       account's own display name was still the old one, so every
+       non-Confederation league and the challenges showed it. Rename
+       the account itself; claim, points and data are untouched. */
+    await dbRun('UPDATE users SET name=? WHERE name=?',[newName,oldName]);
   }
   for(const [n,pts] of SEED_PEOPLE){
     await dbRun('INSERT INTO seed_people(name,pts,claim_code_hash) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING',
@@ -419,7 +424,7 @@ function validAvatar(a){
 }
 const cleanName=n=>String(n||'').trim().replace(/\s+/g,' ').slice(0,40);
 function publicUser(u,claim){
-  const out={id:u.id,email:u.email,name:u.name,avatar:u.avatar||''};
+  const out={id:u.id,email:u.email,name:participantName(u.name),avatar:u.avatar||''};
   if(claim){out.claimedParticipant=claim.name;out.basePts=claim.pts;}
   return out;
 }
@@ -1681,7 +1686,12 @@ const challengeScorer=createChallengeScorer({
 /* ---------- league standings, recomputed on the server ---------- */
 const leagueRecomputeAt={},leagueRecomputing={};
 async function recomputeLeagueUser(compId,userId,scored){
-  if(!leagueScorer||!leagueScorer.isActive(compId))return null;
+  if(!leagueScorer||!leagueScorer.ACTIVATION[compId])return null;
+  const win0=scored||leaguePhase(compId);
+  if(win0&&win0.phase!=='live')
+    return {total:0,gwPoints:0,round:win0.round,phase:win0.phase,
+      nextStart:win0.nextStart,betweenRounds:true};
+  if(!leagueScorer.isActive(compId))return null;
   const row=await dbGet(
     'SELECT state FROM states WHERE user_id=? AND comp_id=?',
     [userId,compId]);
@@ -1708,7 +1718,13 @@ async function recomputeLeagueUser(compId,userId,scored){
     unresolved:!!cur.unresolved};
 }
 async function recomputeLeague(compId,force){
-  if(!leagueScorer||!leagueScorer.isActive(compId))
+  if(!leagueScorer||!leagueScorer.ACTIVATION[compId])
+    return {updated:0,skipped:'not-active'};
+  const win0=leaguePhase(compId);
+  if(win0&&win0.phase!=='live')
+    return {updated:0,skipped:'between-rounds',phase:win0.phase,
+      nextStart:win0.nextStart};
+  if(!leagueScorer.isActive(compId))
     return {updated:0,skipped:'not-active'};
   if(leagueRecomputing[compId])return leagueRecomputing[compId];
   if(!force&&Date.now()-(leagueRecomputeAt[compId]||0)<45000)
@@ -1830,6 +1846,17 @@ function stateHasPicks(compId,raw){
   if(!s)return false;
   return compId==='challenges'?s.picks.length>0:s.squad.length>0;
 }
+/* Owner's rule (2026-12-22): points do not open or show until the
+   new round actually starts. Between rounds a league's standings
+   show zero for everyone (order kept from the stored totals, which
+   stay untouched in the background); the finished round's numbers
+   are never displayed as current points. Confederation standings
+   are a cumulative total (base + round) and challenges cumulative,
+   so both keep their totals; only their per-round field zeroes. */
+function leaguePhase(compId){
+  if(!leagueScorer||!leagueScorer.ACTIVATION[compId])return null;
+  try{return leagueScorer.currentWindow(compId);}catch(e){return null;}
+}
 async function leaguePeople(compId){
   if(compId==='cafcc')await recomputeCafccSafe(false);
   if(compId==='challenges')await recomputeChallengesSafe(false);
@@ -1856,13 +1883,20 @@ async function leaguePeople(compId){
         hasSquad:!!(u&&squadOf.get(u.id))});
     }
   }
+  const win=leaguePhase(compId);
+  const between=!!(win&&win.phase!=='live'&&compId!=='challenges');
   for(const u of users){
     if(used.has(u.id))continue;
-    people.push({key:'user:'+u.id,name:u.name||u.email.split('@')[0],avatar:u.avatar||'',
-      pts:u.total||0,gw:u.gw,gwPoints:u.gw_points,registered:true,claimed:false,
-      hasSquad:!!squadOf.get(u.id)});
+    people.push({key:'user:'+u.id,
+      name:participantName(u.name)||u.email.split('@')[0],avatar:u.avatar||'',
+      pts:between?0:(u.total||0),gw:u.gw,
+      gwPoints:between?0:u.gw_points,registered:true,claimed:false,
+      hasSquad:!!squadOf.get(u.id),_stored:u.total||0});
   }
-  return people.sort((a,b)=>b.pts-a.pts);
+  people.sort((a,b)=>(between?(b._stored||0)-(a._stored||0):b.pts-a.pts)
+    ||String(a.name).localeCompare(String(b.name),'ar'));
+  for(const person of people)delete person._stored;
+  return people;
 }
 /* One participant's public squad/picks + points, for tapping any name
    in any league (cafcc classic/H2H, every other competition's server
@@ -1947,7 +1981,9 @@ async function participantSquad(compId,key){
         person.pts=out.total;person.gwPoints=out.weekPoints;}
     }catch(e){console.error('challenge participant recompute failed',e);}
   }
-  if(squad&&leagueScorer&&leagueScorer.isActive(compId)){
+  const sqWin=leaguePhase(compId);
+    if(squad&&sqWin&&sqWin.phase!=='live'){person.gwPoints=0;person.pts=0;}
+    else if(squad&&leagueScorer&&leagueScorer.isActive(compId)){
     /* Per-player server points for clients that can render them
        (PWA); Android 3.9 ignores the extra fields and reads the
        corrected person.pts. */
@@ -2154,7 +2190,7 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/auth/register'&&req.method==='POST'){
       const b=await readBody(req);
       const email=String(b.email||'').trim().toLowerCase();
-      const name=cleanName(b.name);
+      const name=participantName(cleanName(b.name));
       if(rateLimited(req.socket.remoteAddress+':'+email))
         return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
       if(!name)return send(res,400,{error:'اكتب اسمك'});
@@ -2333,7 +2369,7 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,{user:await publicUserWithClaim(user)});
     if(p==='/me/profile'&&req.method==='PUT'){
       const b=await readBody(req);
-      const name=b.name!=null?cleanName(b.name):user.name;
+      const name=participantName(b.name!=null?cleanName(b.name):user.name);
       if(!name)return send(res,400,{error:'اكتب اسمك'});
       let avatar=user.avatar;
       if(b.avatar!=null){avatar=validAvatar(b.avatar);
@@ -2480,6 +2516,16 @@ const server=http.createServer(async(req,res)=>{
           return send(res,200,{ok:true,total:serverTotal,league});
         }
       }
+      const ptsWin=leaguePhase(compId);
+      if(ptsWin&&ptsWin.phase!=='live'){
+        /* Between rounds the client's local total is the finished
+           round's points; it must not refill the standings or
+           overwrite the stored background total. */
+        broadcast('people',{compId});
+        return send(res,200,{ok:true,total:0,gwPoints:0,
+          phase:ptsWin.phase,nextStart:ptsWin.nextStart,
+          serverComputed:true});
+      }
       if(leagueScorer&&leagueScorer.isActive(compId)){
         /* Confederation rules, server-computed: the embedded Android
            UI still sends its old local total; it must never overwrite
@@ -2559,7 +2605,10 @@ const server=http.createServer(async(req,res)=>{
     const lm=/^\/leagues\/(.+)$/.exec(p);
     if(lm&&req.method==='GET'){
       const compId=decodeURIComponent(lm[1]);
+      const win=leaguePhase(compId);
       return send(res,200,{people:await leaguePeople(compId),
+        phase:win?win.phase:null,nextStart:win?win.nextStart:null,
+        round:win?win.round:null,
         h2h:compId==='cafcc'?await h2hData():null,updatedAt:now()});
     }
     if(p==='/leagues/cafcc/h2h/scores'&&req.method==='POST'){

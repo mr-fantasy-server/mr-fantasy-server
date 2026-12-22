@@ -416,8 +416,12 @@ function createLeagueScorer(deps){
     return !!at&&(nowMs==null?nowFn():nowMs)>=Date.parse(at+'T00:00:00Z');
   }
   /* Current round window: the fixture cluster that has most recently
-     started (points stay on the last round between rounds, as FPL
-     event_points does), or the activation cluster before it starts. */
+     started, or the activation cluster before it starts. Owner's rule
+     (2026-12-22): points do not open or show until the new round
+     actually starts — between rounds there are no displayed points,
+     the finished round's numbers are not shown as current. phase:
+     'before' (activation round not started), 'live' (round running),
+     'between' (round finished, next not started), 'finished'. */
   function currentWindow(comp,nowMs){
     const cc=compOf(comp);if(!cc)return null;
     const now=nowMs==null?nowFn():nowMs;
@@ -431,8 +435,22 @@ function createLeagueScorer(deps){
     for(let i=idx;i<cls.length;i++)
       if(new Date(cls[i][0].date).getTime()<=now)idx=i;
     const cl=cls[idx]||[];
+    const startMs=cl.length?new Date(cl[0].date).getTime():null;
+    const roundEndMs=cl.length?new Date(cl[cl.length-1].date).getTime()+3*3600e3:null;
+    const nextCl=cls[idx+1]||null;
+    let phase;
+    if(startMs==null)phase='finished';
+    else if(now<startMs)phase=idx>0?'between':'before';
+    else if(now<=roundEndMs)phase='live';
+    else phase=(nextCl&&nextCl.length)?'between':'finished';
+    /* When points are closed, nextStart is when they open: the
+       upcoming round's first match. */
+    const nextStart=(phase==='between'||phase==='before')
+      ?(now<startMs?cl[0].date:(nextCl&&nextCl.length?nextCl[0].date:null))
+      :(nextCl&&nextCl.length?nextCl[0].date:null);
     return {comp,round:idx+1,active:isActive(comp,now),
-      activation:ACTIVATION[comp]||null,
+      activation:ACTIVATION[comp]||null,phase,nextStart,
+      roundEnd:roundEndMs?new Date(roundEndMs).toISOString():null,
       start:cl.length?cl[0].date:null,
       end:cl.length?new Date(new Date(cl[cl.length-1].date)
         .getTime()+86400e3).toISOString():null,
@@ -575,6 +593,13 @@ function createLeagueScorer(deps){
   async function currentScoring(comp,nowMs){
     const win=currentWindow(comp,nowMs);
     if(!win)return null;
+    if(win.phase!=='live')
+      /* Between rounds (or before the round starts) the feed is
+         authoritative with zero points: clients already in the wild
+         (Android 4.0) zero their cards from this instead of showing
+         the finished round's points. Stored totals are untouched. */
+      return {...win,active:true,players:{},unresolved:false,sources:[],
+        notLive:NOT_LIVE};
     if(!win.active)
       return {...win,players:{},unresolved:false,sources:[],
         notLive:NOT_LIVE};
