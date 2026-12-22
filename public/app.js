@@ -156,6 +156,26 @@ window.pickAvatar=function(input){
   reader.onerror=()=>{toast('الصورة دي ما اتفتحتش، جرب صورة تانية');input.value='';};
   reader.readAsDataURL(file);
 };
+window.resetWithRecovery=function(){
+  if(authBusy)return;
+  const email=($('#authEmail').value||'').trim().toLowerCase();
+  const code=(($('#authRecoveryReset')||{}).value||'').trim();
+  const pw=($('#authPwRecovery')||{}).value||'';
+  const fail=m=>{authError=m;render();const e1=$('#authEmail');if(e1)e1.value=email;};
+  if(!validEmail(email))return fail('اكتب إيميل حسابك صحيح');
+  if(!code)return fail('اكتب كود الاستعادة بتاعك');
+  const prob=passwordProblem(pw);if(prob)return fail(prob);
+  authBusy=true;authError='';render();{const e1=$('#authEmail');if(e1)e1.value=email;}
+  apiFetch('/auth/reset-recovery',{method:'POST',body:{email,code,password:pw}})
+    .then(data=>{authBusy=false;authError='';authNotice='';
+      currentUser=(data.user&&data.user.email)||email;
+      currentProfile={name:(data.user&&data.user.name)||'',avatar:(data.user&&data.user.avatar)||'',claimedParticipant:(data.user&&data.user.claimedParticipant)||'',basePts:data.user&&data.user.basePts!=null?data.user.basePts:null};
+      saveProfileLocal();
+      localStorage.setItem(SESSION_KEY,JSON.stringify({email:currentUser,token:data.token,server:true,apiBase:apiBase(),at:Date.now()}));
+      claimLegacyData(currentUser);loadUserPrefs();pullSync();render();
+      toast('اتغير الباسورد ودخلت 👑 كود الاستعادة الجديد: '+(data.recoveryCode||'')+' احفظه عندك');})
+    .catch(e=>{authBusy=false;fail('مش قادر أكمل: '+((e&&e.message)||e));});
+};
 window.resetWithClaim=function(){
   if(authBusy)return;
   const email=($('#authEmail').value||'').trim().toLowerCase();
@@ -222,9 +242,9 @@ window.submitAuth=function(ev){
       if(pw!==pw2)return fail('الباسورد وتأكيده مش زي بعض');
     }else if(!pw)return fail('اكتب الباسورد');
     authBusy=true;render();{const e1=$('#authEmail');if(e1)e1.value=email;}
-    serverAuth(email,pw,authMode==='register',regName,pendingAvatar,claimCode).then(()=>{
+    serverAuth(email,pw,authMode==='register',regName,pendingAvatar,claimCode).then(data=>{
       authBusy=false;authError='';render();if(compId)refreshData(false);
-      toast(currentProfile.claimedParticipant?('أهلًا بيك 👑 اتربط حسابك بصف '+currentProfile.claimedParticipant+' ونقطك '+currentProfile.basePts+' محفوظة، حط تشكيلتك بنفسك'):'أهلًا بيك 👑 حسابك مربوط بالسيرفر');
+      toast((currentProfile.claimedParticipant?('أهلًا بيك 👑 اتربط حسابك بصف '+currentProfile.claimedParticipant+' ونقطك '+currentProfile.basePts+' محفوظة، حط تشكيلتك بنفسك'):'أهلًا بيك 👑 حسابك مربوط بالسيرفر')+((data&&data.recoveryCode)?(' كود الاستعادة بتاعك: '+data.recoveryCode+' احفظه عندك، بيه ترجع حسابك لو نسيت الباسورد'):''));
     }).catch(e=>{
       authBusy=false;
       authError='مش قادر أكمل مع السيرفر: '+((e&&e.message)||e);
@@ -404,6 +424,7 @@ async function serverAuth(email,pw,reg,name,avatar,claimCode){
   claimLegacyData(currentUser);
   loadUserPrefs();
   await pullSync();
+  return data;
 }
 /* Live league sync: server people/H2H via polling every ~15s
    (Vercel serverless: no long-lived SSE connections). */
@@ -435,6 +456,7 @@ function connectEvents(){
     refreshServerLeague(true,compId||'cafcc');
     if(compId&&compId!=='cafcc')refreshServerLeague(true,'cafcc');
     refreshCafccLive(false);
+    if(compId)refreshLeagueScoring(compId,false);
     if(tab==='challenges'){refreshChallengeLeague(true);refreshChallengeStats(false);}
   },15000);
 }
@@ -532,6 +554,15 @@ function renderAuth(){
           placeholder="8 حروف على الأقل، حروف وأرقام" dir="ltr">
           <button type="button" class="pwEye" onclick="togglePw('authPwClaim',this)" aria-label="إظهار الباسورد">👁️</button></div>
         <button type="button" class="btn gold authGo" ${authBusy?'disabled':''} onclick="resetWithClaim()">غيّر الباسورد بكود الاستلام ⚽</button>
+        <div>🔑 أو بكود الاستعادة الشخصي اللي ظهر لك وقت إنشاء الحساب:</div>
+        <label>كود الاستعادة</label>
+        <input id="authRecoveryReset" type="text" autocomplete="off" placeholder="MRF-REC-XXXX-XXXX-XXXX-XXXX" dir="ltr">
+        <label>الباسورد الجديد</label>
+        <div class="pwWrap"><input id="authPwRecovery" type="password" autocomplete="new-password"
+          placeholder="8 حروف على الأقل، حروف وأرقام" dir="ltr">
+          <button type="button" class="pwEye" onclick="togglePw('authPwRecovery',this)" aria-label="إظهار الباسورد">👁️</button></div>
+        <button type="button" class="btn gold authGo" ${authBusy?'disabled':''} onclick="resetWithRecovery()">غيّر الباسورد بكود الاستعادة ⚽</button>
+        <div>لو ما معكش أي كود، كلم صاحب الدوري وهو يبعتلك كود دخول مؤقت على الخاص.</div>
       </div>`:''}
       ${!forgot&&!reset?`<button type="button" class="forgotLink" onclick="setAuthMode('forgot')">نسيت الرقم السري؟</button>`
         :`<button type="button" class="forgotLink" onclick="setAuthMode('login')">رجوع لتسجيل الدخول</button>`}
@@ -696,6 +727,39 @@ async function refreshCafccLive(force){
   cafccLiveBusy=false;
 }
 window.refreshCafccLive=refreshCafccLive;
+/* ---------- Confederation scoring rules for every league ----------
+   Server computes round points by the owner's Confederation rules
+   (GET /scoring/:comp/current) from each league's activation round.
+   PWA cards/points/challenges read them through p.liveGwPoints;
+   season points p.points and prices are not touched. */
+const leagueScoringAt={};
+async function refreshLeagueScoring(cid,force){
+  const c=DATA.competitions.find(x=>x.id===cid);
+  if(!c||cid==='cafcc'||!apiBase()||!hasServerSession())return;
+  if(!force&&Date.now()-(leagueScoringAt[cid]||0)<40000)return;
+  leagueScoringAt[cid]=Date.now();
+  try{
+    const data=await apiFetch('/scoring/'+encodeURIComponent(cid)+'/current');
+    if(!data||!data.ok||!data.active)return; /* before activation: old points stay */
+    const seen=new Set();
+    for(const [id,row] of Object.entries(data.players||{})){
+      const pl=playerOf(c,id);if(!pl)continue;
+      seen.add(id);
+      pl.liveGwPoints=row.points||0;
+      pl.matchStats=row.matchStats||null;
+      pl.pointsBreakdown=row.breakdown||[];
+      pl.gwGoals=row.goals||0;pl.gwAssists=row.assists||0;
+    }
+    for(const pl of c.players){
+      if(seen.has(pl.id))continue;
+      pl.liveGwPoints=0;pl.matchStats=null;pl.pointsBreakdown=[];
+      pl.gwGoals=0;pl.gwAssists=0;
+    }
+    c.scoringRound=data.round;c.scoringActive=true;
+    if(compId===cid){queuePointsSync();render();}
+  }catch(e){/* feed down: keep last points, retry next poll */}
+}
+window.refreshLeagueScoring=refreshLeagueScoring;
 function cafccDefaults(){
   return {phase:'groups',
     tripleGroups:{usesLeft:1,active:false},
@@ -956,9 +1020,12 @@ function oppLabel(c,p){
   return opp.short+' ('+(home?'H':'A')+')';
 }
 function gwPoints(c,p){
+  /* Confederation rules for every league: once the server scoring
+     feed is active for a league, its round points are the card
+     points. Before activation the old formula stays untouched. */
+  if(p.liveGwPoints!=null)return p.liveGwPoints;
   if(c.id==='epl')return p.gwPoints||0;
   if(isCafcc(c)){
-    if(p.liveGwPoints!=null)return p.liveGwPoints;
     if(p.userGwPoints!=null)return p.userGwPoints;
     if(p.matchStats)return cafccMatchPoints(p,p.matchStats);
   }
@@ -1113,7 +1180,7 @@ function renderPicker(){
   <div class="compgrid">${DATA.competitions.map(c=>`<button class="comp" onclick="pickComp('${c.id}')"><div class="ic"><img class="compLogo" src="logos/${c.id}.png" alt=""></div><div class="nm">${esc(c['name_'+settings.lang]||c.name_en)}</div><div class="ct">${c.teams.length} · ${c.players.length}</div></button>`).join('')}</div>
   <div class="panel glass"><h3>${t().settings}</h3>${settingsHtml(true)}</div></div></main>`;
 }
-window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-comp',id);tab=squadBuilding()?'transfers':'points';render();refreshData(false);};
+window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-comp',id);tab=squadBuilding()?'transfers':'points';render();refreshData(false);refreshLeagueScoring(id,true);};
 function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
@@ -1238,8 +1305,8 @@ window.playerTap=function(id,mode){
     actions=`<div class="flex mt"><button class="btn small" onclick="profile('${id}')">${t().profile}</button></div>`;
   }
   let breakdown='';
-  if(mode==='points'&&isCafcc(c)){
-    const lines=p.matchStats?cafccPointsBreakdown(p,p.matchStats):(Array.isArray(p.pointsBreakdown)?p.pointsBreakdown:[]);
+  if(mode==='points'&&(isCafcc(c)||p.matchStats||(p.pointsBreakdown&&p.pointsBreakdown.length))){
+    const lines=(Array.isArray(p.pointsBreakdown)&&p.pointsBreakdown.length)?p.pointsBreakdown:(p.matchStats?cafccPointsBreakdown(p,p.matchStats):[]);
     const total=gwPoints(c,p);
     breakdown='<h4>تفصيل نقط الجولة</h4>'+(lines.length?
       lines.map(l=>`<div class="flex" style="justify-content:space-between"><span>${esc(l.label)}</span><b>${l.pts>0?'+':''}${l.pts}</b></div>`).join('')+
@@ -1851,6 +1918,19 @@ async function refreshChallengeStats(force,picksArg,chArg){
       if(picks.length)chalStatsAt=Date.now();
     }
     if(!ch||!picks||!picks.length)return;
+    if(ch.date>='2026-12-25'){
+      /* Base points by Confederation rules from the server feed. */
+      const comps=[...new Set(picks.map(e=>e.comp).filter(x=>x!=='cafcc'))];
+      await Promise.all(comps.map(cid=>refreshLeagueScoring(cid,true)));
+      for(const e of picks){
+        const cc=challengeEntryComp(e),pl=challengeEntryPlayer(e);
+        if(cc&&pl&&pl.matchStats)
+          pl.chalStats={...(pl.chalStats||{}),...pl.matchStats,
+            subOn:!!pl.matchStats.subOn,
+            crosses:pl.matchStats.crosses==null
+              ?(pl.chalStats&&pl.chalStats.crosses):pl.matchStats.crosses};
+      }
+    }
     const{start,end}=challengeWindow(ch);
     let changed=false;
     const setChal=(p,next)=>{
@@ -2171,7 +2251,12 @@ window.viewParticipant=async function(cid,key){
     const picks=(data.squad.picks||[]).filter(challengeEntryOk);
     const isCurrent=data.squad.week===ctx.ch.date;
     if(isCurrent)await refreshChallengeStats(true,picks,ctx.ch);
-    const weekTotal=isCurrent?picks.reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0)
+    const detail=data.squad.challengeDetail;
+    const detailPts={};
+    if(detail&&Array.isArray(detail.picks))
+      for(const d of detail.picks)detailPts[d.comp+':'+d.id]=d.points;
+    const weekTotal=isCurrent?(detail&&detail.week===ctx.ch.date
+        ?detail.total:picks.reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0))
       :((data.squad.history||{})[data.squad.week]??m.gwPoints??0);
     const slot=i=>{
       const e=picks[i];
@@ -2181,7 +2266,7 @@ window.viewParticipant=async function(cid,key){
       /* Points under the player only once his match has started. */
       const started=challengeLocked(ctx.ch,e);
       return cardHtml(cc,p,{badgeText:met?'×'+(ctx.ch.mult||2):'',
-        showPoints:started,pointsOverride:challengePlayerPoints(ctx.ch,e),
+        showPoints:started,pointsOverride:detailPts[e.comp+':'+e.id]!=null?detailPts[e.comp+':'+e.id]:challengePlayerPoints(ctx.ch,e),
         pointsLabel:ar?'نقطة تحدي':'chal. pts',
         subLabel:challengeCompName(cc),onclick:`profileIn('${e.comp}','${e.id}')`});
     };
@@ -2199,7 +2284,7 @@ window.viewParticipant=async function(cid,key){
   const c=DATA.competitions.find(x=>x.id===cid);
   if(!c){openSheet(head+'<p class="note">—</p>');return;}
   const s=sanitizeState(c,data.squad);
-  const gwPts=totalPoints(c,s);
+  const gwPts=m.gwPoints!=null?m.gwPoints:totalPoints(c,s);
   const capP=s.captain?playerOf(c,s.captain):null;
   openSheet(`${head}
     <div class="stats mt">
@@ -2463,7 +2548,7 @@ async function refreshData(manual){
       }));
     }
     DATA.generatedAt=new Date().toISOString();
-    if(c.id==='cafcc')refreshCafccLive(true);
+    if(c.id==='cafcc')refreshCafccLive(true);else refreshLeagueScoring(c.id,true);
     queuePointsSync();flushSync();
     if(manual)toast(t().refreshOk);
     render();
