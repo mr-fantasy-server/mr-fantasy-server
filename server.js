@@ -496,6 +496,28 @@ async function initDb(){
     await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO NOTHING`,[sanadKey,'done',Date.now()]);
   }
+  /* Owner round-3 H2H results (2026-12-22, once only): رينهو
+     supplied the round points (current total minus the base he sent)
+     and ordered them entered. Stored as his protected manual results
+     (h2h_manual + h2h_scores) so recompute never overwrites them and
+     the owner-only rule is unchanged. Marker-guarded: a restart or a
+     later manual correction by رينهو is never reverted. */
+  const h2hR3Key='h2h_round3_owner_results_2026-12-22';
+  if(!await dbGet('SELECT value FROM app_meta WHERE key=?',[h2hR3Key])){
+    const r3={"مختار": 130, "بشير": 128, "عبدو مقام": 125, "محمد Rm": 123, "محمد الكريوي": 109, "سند الرابطي": 106, "رينهو": 105, "عبد السلام": 103, "طلال": 100, "آدم": 98, "بيجا": 92, "أصيل": 91, "مالك": 91, "عبد الحميد": 67, "عبد المهيمن": 46, "أيوب المغربي": 0, "وهيب": 0, "أيوب al": 0};
+    for(const [name,pts] of Object.entries(r3)){
+      await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
+        VALUES(3,?,?,?) ON CONFLICT(round,name)
+        DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
+        [name,pts,Date.now()]);
+      await dbRun(`INSERT INTO h2h_manual(round,name,pts,updated_at)
+        VALUES(3,?,?,?) ON CONFLICT(round,name)
+        DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
+        [name,pts,Date.now()]);
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[h2hR3Key,'done',Date.now()]);
+  }
 }
 const dbReady=initDb();
 dbReady.catch(e=>console.error('database init failed',e));
@@ -2431,26 +2453,14 @@ async function participantSquad(compId,key){
     reason:has?null:(reasonOverride||'no-squad'),
     updatedAt:row?row.updated_at:null};
 }
-/* deterministic random H2H draw: shuffled once (fixed seed), round-robin,
-   GW3..GW19 for 18 participants, everyone plays everyone once. */
+/* H2H draw exactly as embedded in the app data (userData.h2h):
+   GW3..GW19, 18 participants, everyone plays everyone once.
+   The server previously recomputed a different shuffle, so its
+   fixtures disagreed with the fixtures رينهو sees in the app. */
+const H2H_ROUNDS=[{"round":3,"fixtures":[{"home":"وهيب","away":"بيجا"},{"home":"رينهو","away":"آدم"},{"home":"أيوب المغربي","away":"أصيل"},{"home":"بشير","away":"محمد Rm"},{"home":"طلال","away":"عبدو مقام"},{"home":"سند الرابطي","away":"محمد الكريوي"},{"home":"مختار","away":"أيوب al"},{"home":"عبد الحميد","away":"عبد المهيمن"},{"home":"عبد السلام","away":"مالك"}]},{"round":4,"fixtures":[{"home":"وهيب","away":"آدم"},{"home":"بيجا","away":"أصيل"},{"home":"رينهو","away":"محمد Rm"},{"home":"أيوب المغربي","away":"عبدو مقام"},{"home":"بشير","away":"محمد الكريوي"},{"home":"طلال","away":"أيوب al"},{"home":"سند الرابطي","away":"عبد المهيمن"},{"home":"مختار","away":"مالك"},{"home":"عبد الحميد","away":"عبد السلام"}]},{"round":5,"fixtures":[{"home":"وهيب","away":"أصيل"},{"home":"آدم","away":"محمد Rm"},{"home":"بيجا","away":"عبدو مقام"},{"home":"رينهو","away":"محمد الكريوي"},{"home":"أيوب المغربي","away":"أيوب al"},{"home":"بشير","away":"عبد المهيمن"},{"home":"طلال","away":"مالك"},{"home":"سند الرابطي","away":"عبد السلام"},{"home":"مختار","away":"عبد الحميد"}]},{"round":6,"fixtures":[{"home":"وهيب","away":"محمد Rm"},{"home":"أصيل","away":"عبدو مقام"},{"home":"آدم","away":"محمد الكريوي"},{"home":"بيجا","away":"أيوب al"},{"home":"رينهو","away":"عبد المهيمن"},{"home":"أيوب المغربي","away":"مالك"},{"home":"بشير","away":"عبد السلام"},{"home":"طلال","away":"عبد الحميد"},{"home":"سند الرابطي","away":"مختار"}]},{"round":7,"fixtures":[{"home":"وهيب","away":"عبدو مقام"},{"home":"محمد Rm","away":"محمد الكريوي"},{"home":"أصيل","away":"أيوب al"},{"home":"آدم","away":"عبد المهيمن"},{"home":"بيجا","away":"مالك"},{"home":"رينهو","away":"عبد السلام"},{"home":"أيوب المغربي","away":"عبد الحميد"},{"home":"بشير","away":"مختار"},{"home":"طلال","away":"سند الرابطي"}]},{"round":8,"fixtures":[{"home":"وهيب","away":"محمد الكريوي"},{"home":"عبدو مقام","away":"أيوب al"},{"home":"محمد Rm","away":"عبد المهيمن"},{"home":"أصيل","away":"مالك"},{"home":"آدم","away":"عبد السلام"},{"home":"بيجا","away":"عبد الحميد"},{"home":"رينهو","away":"مختار"},{"home":"أيوب المغربي","away":"سند الرابطي"},{"home":"بشير","away":"طلال"}]},{"round":9,"fixtures":[{"home":"وهيب","away":"أيوب al"},{"home":"محمد الكريوي","away":"عبد المهيمن"},{"home":"عبدو مقام","away":"مالك"},{"home":"محمد Rm","away":"عبد السلام"},{"home":"أصيل","away":"عبد الحميد"},{"home":"آدم","away":"مختار"},{"home":"بيجا","away":"سند الرابطي"},{"home":"رينهو","away":"طلال"},{"home":"أيوب المغربي","away":"بشير"}]},{"round":10,"fixtures":[{"home":"وهيب","away":"عبد المهيمن"},{"home":"أيوب al","away":"مالك"},{"home":"محمد الكريوي","away":"عبد السلام"},{"home":"عبدو مقام","away":"عبد الحميد"},{"home":"محمد Rm","away":"مختار"},{"home":"أصيل","away":"سند الرابطي"},{"home":"آدم","away":"طلال"},{"home":"بيجا","away":"بشير"},{"home":"رينهو","away":"أيوب المغربي"}]},{"round":11,"fixtures":[{"home":"وهيب","away":"مالك"},{"home":"عبد المهيمن","away":"عبد السلام"},{"home":"أيوب al","away":"عبد الحميد"},{"home":"محمد الكريوي","away":"مختار"},{"home":"عبدو مقام","away":"سند الرابطي"},{"home":"محمد Rm","away":"طلال"},{"home":"أصيل","away":"بشير"},{"home":"آدم","away":"أيوب المغربي"},{"home":"بيجا","away":"رينهو"}]},{"round":12,"fixtures":[{"home":"وهيب","away":"عبد السلام"},{"home":"مالك","away":"عبد الحميد"},{"home":"عبد المهيمن","away":"مختار"},{"home":"أيوب al","away":"سند الرابطي"},{"home":"محمد الكريوي","away":"طلال"},{"home":"عبدو مقام","away":"بشير"},{"home":"محمد Rm","away":"أيوب المغربي"},{"home":"أصيل","away":"رينهو"},{"home":"آدم","away":"بيجا"}]},{"round":13,"fixtures":[{"home":"وهيب","away":"عبد الحميد"},{"home":"عبد السلام","away":"مختار"},{"home":"مالك","away":"سند الرابطي"},{"home":"عبد المهيمن","away":"طلال"},{"home":"أيوب al","away":"بشير"},{"home":"محمد الكريوي","away":"أيوب المغربي"},{"home":"عبدو مقام","away":"رينهو"},{"home":"محمد Rm","away":"بيجا"},{"home":"أصيل","away":"آدم"}]},{"round":14,"fixtures":[{"home":"وهيب","away":"مختار"},{"home":"عبد الحميد","away":"سند الرابطي"},{"home":"عبد السلام","away":"طلال"},{"home":"مالك","away":"بشير"},{"home":"عبد المهيمن","away":"أيوب المغربي"},{"home":"أيوب al","away":"رينهو"},{"home":"محمد الكريوي","away":"بيجا"},{"home":"عبدو مقام","away":"آدم"},{"home":"محمد Rm","away":"أصيل"}]},{"round":15,"fixtures":[{"home":"وهيب","away":"سند الرابطي"},{"home":"مختار","away":"طلال"},{"home":"عبد الحميد","away":"بشير"},{"home":"عبد السلام","away":"أيوب المغربي"},{"home":"مالك","away":"رينهو"},{"home":"عبد المهيمن","away":"بيجا"},{"home":"أيوب al","away":"آدم"},{"home":"محمد الكريوي","away":"أصيل"},{"home":"عبدو مقام","away":"محمد Rm"}]},{"round":16,"fixtures":[{"home":"وهيب","away":"طلال"},{"home":"سند الرابطي","away":"بشير"},{"home":"مختار","away":"أيوب المغربي"},{"home":"عبد الحميد","away":"رينهو"},{"home":"عبد السلام","away":"بيجا"},{"home":"مالك","away":"آدم"},{"home":"عبد المهيمن","away":"أصيل"},{"home":"أيوب al","away":"محمد Rm"},{"home":"محمد الكريوي","away":"عبدو مقام"}]},{"round":17,"fixtures":[{"home":"وهيب","away":"بشير"},{"home":"طلال","away":"أيوب المغربي"},{"home":"سند الرابطي","away":"رينهو"},{"home":"مختار","away":"بيجا"},{"home":"عبد الحميد","away":"آدم"},{"home":"عبد السلام","away":"أصيل"},{"home":"مالك","away":"محمد Rm"},{"home":"عبد المهيمن","away":"عبدو مقام"},{"home":"أيوب al","away":"محمد الكريوي"}]},{"round":18,"fixtures":[{"home":"وهيب","away":"أيوب المغربي"},{"home":"بشير","away":"رينهو"},{"home":"طلال","away":"بيجا"},{"home":"سند الرابطي","away":"آدم"},{"home":"مختار","away":"أصيل"},{"home":"عبد الحميد","away":"محمد Rm"},{"home":"عبد السلام","away":"عبدو مقام"},{"home":"مالك","away":"محمد الكريوي"},{"home":"عبد المهيمن","away":"أيوب al"}]},{"round":19,"fixtures":[{"home":"وهيب","away":"رينهو"},{"home":"أيوب المغربي","away":"بيجا"},{"home":"بشير","away":"آدم"},{"home":"طلال","away":"أصيل"},{"home":"سند الرابطي","away":"محمد Rm"},{"home":"مختار","away":"عبدو مقام"},{"home":"عبد الحميد","away":"محمد الكريوي"},{"home":"عبد السلام","away":"أيوب al"},{"home":"مالك","away":"عبد المهيمن"}]}];
 function h2hFixtures(participants){
-  const names=[...participants];
-  let seed=20261214;
-  const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648;};
-  for(let i=names.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[names[i],names[j]]=[names[j],names[i]];}
-  if(names.length%2)names.push(null);
-  const n=names.length,rounds=[];
-  let arr=[...names];
-  for(let r=0;r<n-1;r++){
-    const fixtures=[];
-    for(let i=0;i<n/2;i++){
-      const home=arr[i],away=arr[n-1-i];
-      if(home&&away)fixtures.push({home,away});
-    }
-    rounds.push({round:3+r,fixtures});
-    arr=[arr[0],arr[n-1],...arr.slice(1,n-1)];
-  }
-  return rounds;
+  return H2H_ROUNDS.map(r=>({round:r.round,
+    fixtures:r.fixtures.map(f=>({home:f.home,away:f.away}))}));
 }
 async function h2hData(){
   const participants=SEED_PEOPLE.map(x=>x[0]);
