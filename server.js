@@ -90,6 +90,10 @@ CREATE TABLE IF NOT EXISTS challenge_scores(
   user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
   detail TEXT, updated_at INTEGER NOT NULL,
   PRIMARY KEY(user_id,week));
+CREATE TABLE IF NOT EXISTS league_round_scores(
+  user_id INTEGER NOT NULL, comp_id TEXT NOT NULL, round INTEGER NOT NULL,
+  points REAL NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id,comp_id,round));
 CREATE TABLE IF NOT EXISTS app_meta(
   key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
@@ -136,6 +140,10 @@ CREATE TABLE IF NOT EXISTS challenge_scores(
   user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
   detail TEXT, updated_at DOUBLE PRECISION NOT NULL,
   PRIMARY KEY(user_id,week));
+CREATE TABLE IF NOT EXISTS league_round_scores(
+  user_id INTEGER NOT NULL, comp_id TEXT NOT NULL, round INTEGER NOT NULL,
+  points REAL NOT NULL, updated_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY(user_id,comp_id,round));
 CREATE TABLE IF NOT EXISTS app_meta(
   key TEXT PRIMARY KEY, value TEXT, updated_at DOUBLE PRECISION);`;
 
@@ -1714,6 +1722,12 @@ async function recomputeLeagueUser(compId,userId,scored){
     total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
     updated_at=excluded.updated_at`,
     [userId,compId,total,cur.round,total,now()]);
+  /* Cumulative overall for the global ranking: one row per round,
+     overwritten live, summed for «أعلى واحد في العموم». */
+  await dbRun(`INSERT INTO league_round_scores(user_id,comp_id,round,points,updated_at)
+    VALUES(?,?,?,?,?) ON CONFLICT(user_id,comp_id,round) DO UPDATE SET
+    points=excluded.points,updated_at=excluded.updated_at`,
+    [userId,compId,cur.round,total,now()]);
   return {total,gwPoints:total,round:cur.round,
     unresolved:!!cur.unresolved};
 }
@@ -1866,9 +1880,12 @@ async function leaguePeople(compId){
       COALESCE(p.total,0) AS total,p.gw,p.gw_points,p.updated_at
     FROM users u LEFT JOIN points p ON p.user_id=u.id AND p.comp_id=?`,[compId]);
   const byId=new Map(users.map(u=>[u.id,u]));
-  const squadOf=new Map();
-  for(const r of await dbAll('SELECT user_id,state FROM states WHERE comp_id=?',[compId]))
+  const squadOf=new Map(),squadSizeOf=new Map();
+  for(const r of await dbAll('SELECT user_id,state FROM states WHERE comp_id=?',[compId])){
     squadOf.set(r.user_id,stateHasPicks(compId,r.state));
+    const pub=publicSquadState(compId,r.state);
+    squadSizeOf.set(r.user_id,pub?(compId==='challenges'?pub.picks.length:pub.squad.length):0);
+  }
   const people=[];const used=new Set();
   if(compId==='cafcc'){
     for(const seed of await dbAll('SELECT * FROM seed_people')){
@@ -1880,23 +1897,117 @@ async function leaguePeople(compId){
       const pts=u&&u.updated_at?Math.max(+seed.pts,+u.total||0):seed.pts;
       people.push({key:'seed:'+seed.name,name:seed.name,avatar:u?u.avatar||'':'',pts,basePts:seed.pts,
         gw:u?u.gw:null,gwPoints:u?u.gw_points:null,registered:!!u,claimed:!!u,
-        hasSquad:!!(u&&squadOf.get(u.id))});
+        hasSquad:!!(u&&squadOf.get(u.id)),squadSize:u?(squadSizeOf.get(u.id)||0):0});
     }
   }
   const win=leaguePhase(compId);
   const between=!!(win&&win.phase!=='live'&&compId!=='challenges');
   for(const u of users){
     if(used.has(u.id))continue;
+    /* Confederation is private to its 18 participants: a registered
+       account that never claimed a seed row never appears there. */
+    if(compId==='cafcc')continue;
     people.push({key:'user:'+u.id,
       name:participantName(u.name)||u.email.split('@')[0],avatar:u.avatar||'',
       pts:between?0:(u.total||0),gw:u.gw,
       gwPoints:between?0:u.gw_points,registered:true,claimed:false,
-      hasSquad:!!squadOf.get(u.id),_stored:u.total||0});
+      hasSquad:!!squadOf.get(u.id),squadSize:squadSizeOf.get(u.id)||0,_stored:u.total||0});
   }
   people.sort((a,b)=>(between?(b._stored||0)-(a._stored||0):b.pts-a.pts)
     ||String(a.name).localeCompare(String(b.name),'ar'));
   for(const person of people)delete person._stored;
   return people;
+}
+
+/* ---------- global ranking (owner request 2026-12-22) ----------
+   «ترتيب عالمي عشان الي هيثبت البرنامج وملوش دعوه بدوري
+   الكونفدرالية واعلي واحد علي الجولة وافريدج». For the six
+   non-Confederation leagues the server standings ARE the global
+   ranking: everyone who installs the app and completes a team
+   (15 players) in that section, ranked by the round points under
+   Confederation scoring rules. Highest of the round + average are
+   computed here; between rounds everything is zero (no points on
+   the house before the round starts). The Confederation league
+   stays private to its 18 participants and never enters the global
+   ranking; it only gains a «highest of the round» summary.
+   Android 4.0 renders whatever people[] the server sends, so the
+   summary travels as marked pseudo-rows (key summary:*) at the end
+   of people[] — that is how highest/average reach Android with no
+   APK. The PWA filters those rows out and renders a proper panel
+   from the structured `global` field. */
+const GLOBAL_COMPS=['epl','laliga','seriea','bundesliga','ligue1','cafcl'];
+function roundSummary(rows,ptsOf){
+  const live=rows.filter(r=>ptsOf(r)!=null);
+  if(!live.length)return {highest:null,average:0,participants:rows.length};
+  const top=[...live].sort((a,b)=>ptsOf(b)-ptsOf(a))[0];
+  const avg=live.reduce((a,r)=>a+ptsOf(r),0)/live.length;
+  return {highest:{key:top.key,name:top.name,pts:ptsOf(top)},
+    average:Math.round(avg*10)/10,participants:rows.length};
+}
+async function globalRanking(compId,meUserId){
+  const people=await leaguePeople(compId);
+  const win=leaguePhase(compId);
+  const live=!!(win&&win.phase==='live');
+  const overallOf=new Map();
+  for(const r of await dbAll(
+      'SELECT user_id,SUM(points) AS total FROM league_round_scores WHERE comp_id=? GROUP BY user_id',
+      [compId]))
+    overallOf.set(r.user_id,+r.total||0);
+  const eligible=people.filter(p=>p.squadSize>=15)
+    .map(p=>({...p,overallPts:overallOf.get(+p.key.slice(5))||0}))
+    .sort((a,b)=>b.overallPts-a.overallPts||b.pts-a.pts
+      ||String(a.name).localeCompare(String(b.name),'ar'));
+  let rank=0,prev=null;
+  const ranked=eligible.map((p,i)=>{
+    if(prev===null||p.overallPts!==prev){rank=i+1;prev=p.overallPts;}
+    return {...p,rank,me:p.key==='user:'+meUserId};
+  });
+  const sum=live?roundSummary(ranked,p=>p.pts)
+    :{highest:null,average:0,participants:ranked.length};
+  const overallSum=ranked.length&&ranked.some(p=>p.overallPts>0)
+    ?roundSummary(ranked,p=>p.overallPts):{highest:null};
+  const me=ranked.find(p=>p.me)||null;
+  return {comp:compId,phase:win?win.phase:null,round:win?win.round:null,
+    nextStart:win?win.nextStart:null,participants:ranked.length,
+    highest:sum.highest,highestOverall:overallSum.highest,
+    average:sum.average,
+    me:me?{rank:me.rank,pts:me.pts,overallPts:me.overallPts,name:me.name}:null,
+    people:ranked};
+}
+function summaryRows(global){
+  const hi=global.highest,ov=global.highestOverall;
+  const row=(key,name,pts)=>({key,summary:true,avatar:'',name,
+    pts,gwPoints:pts,registered:false,hasSquad:false,squadSize:0});
+  return [
+    row('summary:highest',
+      hi?('👑 أعلى واحد في الجولة: '+hi.name):'👑 أعلى واحد في الجولة',
+      hi?hi.pts:0),
+    row('summary:overall',
+      ov?('🏆 أعلى واحد في العموم: '+ov.name):'🏆 أعلى واحد في العموم',
+      ov?ov.pts:0),
+    row('summary:average','📊 الأفريدج',global.average)];
+}
+/* Confederation: highest of the round among the private 18, from
+   each participant's round points (gwPoints). No global ranking,
+   no average — the owner asked for highest only here. */
+async function cafccRoundHighest(){
+  const people=await leaguePeople('cafcc');
+  const withRound=people.filter(p=>p.gwPoints!=null);
+  const sum=roundSummary(withRound,p=>+p.gwPoints||0);
+  const overall=roundSummary(people,p=>+p.pts||0);
+  /* Average of the round among the 18 (0 until round points exist). */
+  return {highest:sum.highest,highestOverall:overall.highest,
+    average:withRound.length?sum.average:0,people};
+}
+function cafccSummaryRows(highest,highestOverall,average){
+  const row=(key,label,h)=>({key,summary:true,avatar:'',
+    name:h?(label+': '+h.name):label,pts:h?h.pts:0,
+    gwPoints:h?h.pts:0,registered:false,hasSquad:false,squadSize:0});
+  return [row('summary:highest','👑 أعلى واحد في الجولة',highest),
+    row('summary:overall','🏆 أعلى واحد في العموم',highestOverall),
+    {key:'summary:average',summary:true,avatar:'',name:'📊 الأفريدج',
+     pts:average||0,gwPoints:average||0,registered:false,
+     hasSquad:false,squadSize:0}];
 }
 /* One participant's public squad/picks + points, for tapping any name
    in any league (cafcc classic/H2H, every other competition's server
@@ -1905,6 +2016,19 @@ async function leaguePeople(compId){
    yet, or who claimed it but never entered a squad, returns
    squad:null with a reason instead of an error. */
 async function participantSquad(compId,key){
+  if(key.startsWith('summary:')){
+    if(compId==='cafcc'){
+      const {highest,highestOverall,average}=await cafccRoundHighest();
+      const row=cafccSummaryRows(highest,highestOverall,average)
+        .find(r=>r.key===key);
+      return {person:row||{key,name:'',avatar:'',pts:0},
+        squad:null,reason:'summary',updatedAt:null};
+    }
+    const g=await globalRanking(compId,0);
+    const row=summaryRows(g).find(r=>r.key===key);
+    return {person:row||{key,name:'',avatar:'',pts:0},squad:null,
+      reason:'summary',updatedAt:null};
+  }
   const people=await leaguePeople(compId);
   const person=people.find(p=>p.key===key)
     ||(key.startsWith('seed:')?people.find(p=>p.key==='seed:'+participantName(key.slice(5))):null);
@@ -2606,10 +2730,23 @@ const server=http.createServer(async(req,res)=>{
     if(lm&&req.method==='GET'){
       const compId=decodeURIComponent(lm[1]);
       const win=leaguePhase(compId);
+      if(GLOBAL_COMPS.includes(compId)){
+        const global=await globalRanking(compId,user.id);
+        return send(res,200,{people:[...global.people,...summaryRows(global)],
+          global,phase:global.phase,nextStart:global.nextStart,
+          round:global.round,h2h:null,updatedAt:now()});
+      }
+      if(compId==='cafcc'){
+        const {highest,highestOverall,average,people}=await cafccRoundHighest();
+        return send(res,200,
+          {people:[...people,...cafccSummaryRows(highest,highestOverall,average)],
+          roundHighest:highest,highestOverall,average,phase:win?win.phase:null,
+          nextStart:win?win.nextStart:null,round:win?win.round:null,
+          h2h:await h2hData(),updatedAt:now()});
+      }
       return send(res,200,{people:await leaguePeople(compId),
         phase:win?win.phase:null,nextStart:win?win.nextStart:null,
-        round:win?win.round:null,
-        h2h:compId==='cafcc'?await h2hData():null,updatedAt:now()});
+        round:win?win.round:null,h2h:null,updatedAt:now()});
     }
     if(p==='/leagues/cafcc/h2h/scores'&&req.method==='POST'){
       const b=await readBody(req);
