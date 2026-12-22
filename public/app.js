@@ -1453,6 +1453,7 @@ function renderSplash(){
 }
 window.skipSplash=function(){if(splashTimer)clearTimeout(splashTimer);splashDone=true;render();};
 function render(){
+  inject41Styles();
   if(!splashDone){renderSplash();return;}
   saveSettings();
   if(!currentUser){renderAuth();return;}
@@ -1494,7 +1495,7 @@ function render(){
       ${!capP||!viceP?'<p class="note">⚠️ اختار الكابتن ونائب الكابتن بنفسك بالضغط على لاعب أساسي.</p>':''}`
       :`<p class="note">حط لاعيبتك بنفسك (${s.squad.length}/15) — دوس على خانة + واختار.</p>`}
       </div>
-      ${pitchHtml(c,s,'team')}`;
+      ${alertsBannerHtml(c)}${pitchHtml(c,s,'team')}`;
   }else if(tab==='transfers'){
     ensureTransferWork(c,s);
     const cost=transferCost(c,s);
@@ -1511,6 +1512,7 @@ function render(){
   }else if(tab==='leagues'){
     body=leaguesHtml(c,s);
   }else if(tab==='fixtures'){
+    refreshInsights(false,c.id);
     body=fixturesHtml(c);
   }else if(tab==='table'){
     body=tableHtml(c);
@@ -1683,13 +1685,18 @@ window.profile=async function(id){
     <div><p>${esc(teamOf(c,p.team).name)} · ${t().pos[p.pos]}</p>
     <p>${t().curPrice}: <b>${fmt(p.price)}</b>${owned?`<br>${t().buyPrice}: <b>${fmt(buy)}</b><br>${t().sellPrice}: <b>${fmt(sellPrice(buy,p.price))}</b>`:''}</p>
     <p>${t().pointsLbl}: <b>${p.points}</b>${isCafcc(c)&&p.gw1Points!=null?` <span class="note">(الجولة الأولى ${p.gw1Points}${p.gw2Points!=null?' · الجولة التانية '+p.gw2Points:''})</span>`:''} · ${t().goals}: ${p.goals} · ${t().assists}: ${p.assists} · ${t().apps}: ${p.apps}</p>
-    ${p.news?`<p class="note">${esc(p.news)}</p>`:''}</div></div>
+    ${p.news?`<p class="note">${esc(p.news)}</p>`:''}
+    ${ownershipLine(c,p)}
+    <div class="flex mt"><button class="btn ghost small"
+      onclick="comparePlayer('${p.id}')">⚖️ ${settings.lang==='ar'?'قارن مع لاعب':'Compare'}</button></div>
+    </div></div>
     <h3 class="mt">${t().last5}</h3><div id="last5">${last5||'<p class="note">—</p>'}</div>
     <h3 class="mt">${t().upcoming}</h3>
     ${upcoming.map(f=>{const home=f.home===p.team;const oppId=home?f.away:f.home;const opp=teamOf(c,oppId);const d=difficulty(c,oppId,f);
       return `<div class="fixture"><span class="dt">${new Date(f.date).toLocaleDateString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'short'})}</span>
       <span class="diff d${d}">${esc(opp.short)} (${home?'H':'A'})</span>
       <span class="note">${f.round?t().gw+' '+f.round:''}</span></div>`;}).join('')||'<p class="note">—</p>'}`);
+  refreshInsights(false,c.id);
   if(c.id==='epl'&&p.fplId){
     try{
       const d=await fetchJson('https://fantasy.premierleague.com/api/element-summary/'+p.fplId+'/');
@@ -1853,11 +1860,12 @@ window.confirmTransfers=function(){
 /* ---------- challenges ----------
    Muse sets the challenge: an approved weekly schedule until the end of
    the season. Each challenge names its event condition and multiplier
-   and is OPEN TO ALL LEAGUES: the user adds 6 players from any league,
-   unlimited budget. Picks live in a dedicated challenge store synced
-   with the account (state compId "challenges"), and the cumulative
-   challenge points are reported to the server (points compId
-   "challenges") so the challenges standings sync between accounts.
+   and is OPEN TO ALL LEAGUES: inside every section the user adds
+   6 players from any league, unlimited budget. Each section has
+   its own picks/points/standings (state compId
+   "challenges:<section>"), with the same challenge subscribers in
+   every section's global ranking. Confederation challenges are
+   private to the claimed 18.
    The six slots sit on a pitch like Transfers: tap + and the player
    filter sheet opens (league + search), tap a player to remove him. */
 const CHALLENGE_SIZE=6;
@@ -1905,10 +1913,24 @@ function challengeEntryOk(e){
   return !!cc&&!!playerOf(cc,e.id);
 }
 const CHALLENGE_RESET_BEFORE='2026-12-25';
-function loadChallengeStore(cur){
+function challengeSectionId(section){
+  return DATA.competitions.some(c=>c.id===section)?section:(compId||'epl');
+}
+function challengeStoreKey(section){
+  return userPrefix()+'mf-state-challenges:'+challengeSectionId(section);
+}
+function loadChallengeStore(cur,section){
+  section=challengeSectionId(section);
   let store=null,rawStore=null;
-  try{rawStore=localStorage.getItem(userPrefix()+'mf-state-challenges');
+  try{rawStore=localStorage.getItem(challengeStoreKey(section));
     store=JSON.parse(rawStore);}catch(e){}
+  if(!store||typeof store!=='object'){
+    /* Migrate the old unified store into this section once; every
+       section starts from the same Cross King picks, then diverges. */
+    try{const legacy=JSON.parse(localStorage.getItem(
+      userPrefix()+'mf-state-challenges'));
+      if(legacy&&typeof legacy==='object')store=legacy;}catch(e){}
+  }
   if(!store||typeof store!=='object'){
     store={week:'',picks:[],history:{}};
     /* migrate picks saved by the old single-league version */
@@ -1944,15 +1966,18 @@ function loadChallengeStore(cur){
   store.resetEpoch=CHALLENGE_RESET_BEFORE;
   /* Persist the cleaned store at once: void-week picks/points must
      not sit on the device waiting to be re-uploaded or re-shown. */
+  store.section=section;
   if(currentUser&&JSON.stringify(store)!==rawStore){
-    try{localStorage.setItem(userPrefix()+'mf-state-challenges',
+    try{localStorage.setItem(challengeStoreKey(section),
       JSON.stringify(store));}catch(e){}
   }
   return store;
 }
-function saveChallengeStore(store){
-  localStorage.setItem(userPrefix()+'mf-state-challenges',JSON.stringify(store));
-  queueStateSync('challenges',store);
+function saveChallengeStore(store,section){
+  section=challengeSectionId(section||store.section);
+  store.section=section;
+  localStorage.setItem(challengeStoreKey(section),JSON.stringify(store));
+  queueStateSync('challenges:'+section,store);
 }
 function validChallengePicks(list){
   const seen=new Set(),picks=[];
@@ -1963,9 +1988,10 @@ function validChallengePicks(list){
   }
   return picks;
 }
-function challengeContext(){
+function challengeContext(section){
+  section=challengeSectionId(section);
   const cur=currentChallenge();
-  const store=loadChallengeStore(cur);
+  const store=loadChallengeStore(cur,section);
   const picks=store.week===cur.ch.date?validChallengePicks(store.picks):[];
   /* Owner's rule: swaps stay shut from the Premier League deadline
      until every picked player has finished his match. Only then does
@@ -1982,15 +2008,15 @@ function challengeContext(){
         store.lastWeek=cur.ch.date;store.lastPicks=picks;changed=true;
       }
     }
-    if(changed)saveChallengeStore(store);
+    if(changed)saveChallengeStore(store,section);
     const start=challengeDate(cur.next.date),end=new Date(start);
     end.setDate(end.getDate()+7);
     return{ch:cur.next,idx:cur.idx+1,phase:'upcoming',start,end,
       next:CHALLENGE_SCHEDULE[cur.idx+2]||null,store,prep:true,
-      finishedWeek:cur.ch,
+      finishedWeek:cur.ch,section,
       picks:store.week===cur.next.date?validChallengePicks(store.picks):[]};
   }
-  return{...cur,store,picks};
+  return{...cur,store,picks,section};
 }
 function challengeRuleText(ch){return settings.lang==='ar'?ch.ruleAr:ch.ruleEn;}
 function challengeTitle(ch){return settings.lang==='ar'?ch.ar:ch.en;}
@@ -2292,36 +2318,46 @@ function syncChallengePoints(ctx){
   const total=ctx.prep?(ctx.store.history[ctx.finishedWeek.date]||0):challengeTotal(ctx);
   if(!ctx.prep&&ctx.store.history[ctx.ch.date]!==total){
     ctx.store.history[ctx.ch.date]=total;
-    saveChallengeStore(ctx.store);
+    saveChallengeStore(ctx.store,ctx.section);
   }
-  queueSync({type:'points',compId:'challenges',total:challengeCumulative(ctx.store),
+  queueSync({type:'points',compId:'challenges:'+ctx.section,total:challengeCumulative(ctx.store),
     gw:(ctx.prep?ctx.idx:ctx.idx+1),gwPoints:total});
 }
-let challengeLeague=null,challengeLeagueAt=0;
-async function refreshChallengeLeague(force){
+const challengeLeagues={},challengeLeaguesAt={};
+async function refreshChallengeLeague(force,section){
+  section=challengeSectionId(section);
   if(!apiBase()||!currentUser||!hasServerSession())return;
-  if(!force&&Date.now()-challengeLeagueAt<10000)return;
-  challengeLeagueAt=Date.now();
+  if(!force&&Date.now()-(challengeLeaguesAt[section]||0)<10000)return;
+  challengeLeaguesAt[section]=Date.now();
   try{
     await flushSync();
-    challengeLeague=await apiFetch('/leagues/challenges');
-    if(tab==='challenges')render();
+    challengeLeagues[section]=await apiFetch(
+      '/leagues/challenges:'+encodeURIComponent(section));
+    if(tab==='challenges'&&compId===section)render();
   }catch(e){}
 }
 function challengeStandingsHtml(ctx){
   const ar=settings.lang==='ar';
   const mine=challengeCumulative(ctx.store);
   let rows='';
+  const challengeLeague=challengeLeagues[ctx.section];
   if(challengeLeague&&Array.isArray(challengeLeague.people)&&challengeLeague.people.length){
     const people=[...challengeLeague.people].sort((a,b)=>b.pts-a.pts);
     rows=`<table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-      ${people.map((m,i)=>personRowHtml('challenges',m,i)).join('')}</table>
+      ${people.map((m,i)=>personRowHtml('challenges:'+ctx.section,m,i)).join('')}</table>
       <p class="note">${ar?'دوس على أي مشارك تشوف اختياراته ونقطه':'Tap any participant to see his picks and points'}</p>`;
   }else{
     rows=`<p class="note">${ar?'جارٍ تحميل ترتيب التحديات من السيرفر… نقطك في التحديات لحد دلوقتي':'Loading the challenges standings… your challenge points so far'}: <b>${mine}</b></p>`;
   }
-  return `<div class="panel"><h3>🏆 ${ar?'ترتيب التحديات':'Challenges standings'}</h3>
-    <p class="note">🌐 ${ar?'أكتر ناس جايبة نقط في التحديات، وبيتحدث على طول لكل اللي داخلين':'Most challenge points, updated live for everyone'}</p>${rows}</div>`;
+  const secComp=DATA.competitions.find(x=>x.id===ctx.section);
+  const boxes=challengeLeague?summaryBoxesHtml('challenges:'+ctx.section,
+    challengeLeague.highest,challengeLeague.highestOverall,
+    challengeLeague.average,ar):'';
+  return `<div class="panel"><h3>🌍 ${ar?'ترتيب التحديات العالمي':'Global challenges ranking'} — ${esc(secComp?challengeCompName(secComp):ctx.section)}</h3>
+    ${boxes}
+    <p class="note">🌐 ${ctx.section==='cafcc'
+      ?(ar?'تحديات الكونفدرالية للمشاركين الـ18 بس، واختياراتك من لاعبي أي قسم':'Confederation challenges are for the 18 participants only; picks may come from any section')
+      :(ar?'نفس المشتركين في التحديات في كل قسم، وترتيب القسم ده لوحده، واختياراتك من لاعبي أي قسم':'The same challenge subscribers in every section, ranked separately here; picks may come from any section')}</p>${rows}</div>`;
 }
 
 /* One challenge round on screen at a time, flipped with arrows
@@ -2350,7 +2386,7 @@ function challengeBannerHtml(ch,topLabel,extraNote){
     <div class="chalBannerTop">🏆 ${esc(topLabel)}</div>
     <div class="chalBannerName">⚡ ${esc(challengeTitle(ch))}</div>
     <div class="chalChips">
-      <span class="chalChip">🌐 ${ar?'كل الدوريات':'All leagues'}</span>
+      <span class="chalChip">🌐 ${ar?'اختيار من أي قسم':'Picks from any section'}</span>
       <span class="chalChip">📅 ${challengeRangeLabel(ch)}</span>
       <span class="chalChip">⏰ ${ar?'الديدلاين':'Deadline'}: ${challengeDeadlineLabel(ch)}</span>
       <span class="chalChip mult">×${ch.mult||2}</span>
@@ -2406,11 +2442,11 @@ function challengeOtherWeekHtml(ctx,viewCh,viewIdx,nav){
 }
 
 function challengesHtml(c,s){
-  const ctx=challengeContext();const{ch,picks,phase}=ctx;
+  const ctx=challengeContext(c.id);const{ch,picks,phase}=ctx;
   const total=challengeTotal(ctx);
   const done=challengeComplete(ch,picks);
   syncChallengePoints(ctx);
-  refreshChallengeLeague(false);
+  refreshChallengeLeague(false,c.id);
   refreshChallengeStats(false);
   refreshCafccLive(false);
   const ar=settings.lang==='ar';
@@ -2420,7 +2456,7 @@ function challengesHtml(c,s){
   const viewCh=CHALLENGE_SCHEDULE[viewIdx];
   const nav=challengeNavHtml(viewIdx);
   const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
-    `<div class="chalSchedRow ${i===viewIdx?'on':''}" onclick="setChallengeView(${i})" style="cursor:pointer"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
+    `<div class="chalSchedRow ${i===viewIdx?'on':''}" onclick="setChallengeView(${i})" style="cursor:pointer"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'اختيار من أي قسم':'Picks from any section'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
   ).join('');
   let panel;
   if(viewIdx!==ctx.idx){
@@ -2429,7 +2465,7 @@ function challengesHtml(c,s){
       ?challengeFinishedHtml(ctx,nav)
       :challengeOtherWeekHtml(ctx,viewCh,viewIdx,nav);
   }else{
-  const how=ar?`اختار 6 لاعبين من أي دوري بميزانية مفتوحة، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، ونقطة اللاعب بتظهر تحت الكارت من بداية ماتشه بس ومش قبل كده. وديدلاين التحديات هو ديدلاين الدوري الإنجليزي (${challengeDeadlineLabel(ch)}): مع بداية الجولة ما تقدرش تبدل أي لاعب في التحدي، اختياراتك الستة بتثبت، والتبديل ما يفتحش إلا لما كل اللعيبة يخلصوا ماتشاتهم، وساعتها تختار لتحدي الأسبوع الجاي.`:`Pick 6 players from any league with an unlimited budget — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); a player's points appear under his card only from his match kickoff, never before. The challenge deadline is the Premier League deadline (${challengeDeadlineLabel(ch)}): once the round starts you cannot swap any challenge player — your six picks are final, and swapping only reopens once every player has finished his match — then you pick for next week's challenge.`;
+  const how=ar?`اختار 6 لاعبين من أي قسم بميزانية مفتوحة، وتحدي القسم ده وترتيبه لوحده بنفس المشتركين، واللي فيهم يحقق الشرط ده نقطته في التحدي تتضرب في ${ch.mult||2}. التحدي بيغطي جولة الماتشات من أول ماتش فيها (${challengeRangeLabel(ch)})، ونقطة اللاعب بتظهر تحت الكارت من بداية ماتشه بس ومش قبل كده. وديدلاين التحديات هو ديدلاين الدوري الإنجليزي (${challengeDeadlineLabel(ch)}): مع بداية الجولة ما تقدرش تبدل أي لاعب في التحدي، اختياراتك الستة بتثبت، والتبديل ما يفتحش إلا لما كل اللعيبة يخلصوا ماتشاتهم، وساعتها تختار لتحدي الأسبوع الجاي.`:`Pick 6 players from any section with an unlimited budget; this section's challenge and ranking are its own, with the same subscribers — whoever meets this condition gets his challenge points multiplied by ${ch.mult||2}. The challenge covers the match round from its first match (${challengeRangeLabel(ch)}); a player's points appear under his card only from his match kickoff, never before. The challenge deadline is the Premier League deadline (${challengeDeadlineLabel(ch)}): once the round starts you cannot swap any challenge player — your six picks are final, and swapping only reopens once every player has finished his match — then you pick for next week's challenge.`;
   const slot=i=>{
     const e=picks[i];
     if(!e)return phase==='ended'
@@ -2520,13 +2556,20 @@ function saveChallenge(ctx,picks){
   ctx.store.picks=picks;
   ctx.picks=picks;
   if(ctx.phase!=='upcoming')ctx.store.history[ctx.ch.date]=challengeTotal(ctx,picks);
-  saveChallengeStore(ctx.store);
+  saveChallengeStore(ctx.store,ctx.section);
   syncChallengePoints(ctx);
   closeSheet();render();
 }
+function challengeCafccPrivate(ctx){
+  if(ctx.section==='cafcc'&&!(currentProfile&&currentProfile.claimedParticipant)){
+    toast(settings.lang==='ar'?'🔒 تحديات الكونفدرالية للمشاركين الـ18 بس':'🔒 Confederation challenges are for the 18 participants only');
+    return true;
+  }
+  return false;
+}
 window.challengeAdd=function(compId,id){
   const ctx=challengeContext();
-  if(ctx.phase==='ended')return;
+  if(ctx.phase==='ended'||challengeCafccPrivate(ctx))return;
   const entry={comp:compId,id};
   if(challengeDeadlineLocked(ctx.ch)){challengeLockToast(ctx.ch,entry);return;}
   if(ctx.picks.length>=CHALLENGE_SIZE||ctx.picks.some(e=>e.comp===compId&&e.id===id))return;
@@ -2535,7 +2578,7 @@ window.challengeAdd=function(compId,id){
   if(ctx.picks.length+1===CHALLENGE_SIZE)toast(t().chalDone);
 };
 window.challengeClear=function(){
-  const ctx=challengeContext();if(ctx.phase==='ended')return;
+  const ctx=challengeContext();if(ctx.phase==='ended'||challengeCafccPrivate(ctx))return;
   if(challengeDeadlineLocked(ctx.ch)){challengeLockToast(ctx.ch,ctx.picks[0]);return;}
   saveChallenge(ctx,[]);
 };
@@ -2571,7 +2614,7 @@ window.viewParticipant=async function(cid,key){
   const m=data.person||{};
   const head=`<div class="flex" style="align-items:center;gap:10px">${avatarHtml(m.name,m.avatar,'big')}
     <div><h3 style="margin:0">${esc(m.name||'')}</h3>
-    <p class="note" style="margin:2px 0">${cid==='challenges'?(ar?'اختياراته في التحديات':'His challenge picks'):(ar?'تشكيلته':'His squad')}</p></div></div>`;
+    <p class="note" style="margin:2px 0">${cid.startsWith('challenges')?(ar?'اختياراته في التحديات':'His challenge picks'):(ar?'تشكيلته':'His squad')}</p></div></div>`;
   if(!data.squad){
     const why=data.reason==='unclaimed'
       ?(ar?'لسه ما استلمش صفه في الدوري، فتشكيلته مش ظاهرة لسه. نقطته المسجلة: ':'Has not claimed his league row yet. Recorded points: ')
@@ -2580,7 +2623,7 @@ window.viewParticipant=async function(cid,key){
       <p class="note mt">${why}<b>${m.pts??0}</b></p>`);
     return;
   }
-  if(cid==='challenges'){
+  if(cid.startsWith('challenges')){
     const ctx=currentChallenge();
     const picks=(data.squad.picks||[]).filter(challengeEntryOk);
     const isCurrent=data.squad.week===ctx.ch.date;
@@ -2643,19 +2686,19 @@ window.viewParticipant=async function(cid,key){
    2026-12-22): each box is its title with its number underneath.
    Never rows in the people table. */
 function summaryBoxesHtml(cid,hi,ov,avg,ar){
-  /* Highest boxes are tappable (owner spec 2026-12-22): tapping opens
-     that participant's squad + points, exactly like tapping his row
-     in the standings. The key travels in the structured summary
-     fields; the boxes are never rows in people[]. */
+  /* Three elegant separate boxes (owner spec): average / highest
+     of the round / highest overall, title above, number below.
+     Highest boxes are tappable and open that participant's squad
+     or challenge picks. Never rows in people[]. */
   const box=(title,person,num)=>{
     const name=person?renameMohamedRmName(person.name):null;
     const tap=person&&person.key
-      ?` data-key="${esc(person.key)}" onclick="viewParticipant('${cid}',this.dataset.key)" role="button" title="${ar?'دوس تشوف تشكيلته ونقطه':'Tap to see his squad and points'}" style="cursor:pointer"`:'';
-    return `<div class="stat"${tap}><span style="display:block">${title}</span>${name?`<span style="display:block">${esc(name)} 👁️</span>`:''}<b>${num}</b></div>`;
+      ?` data-key="${esc(person.key)}" onclick="viewParticipant('${cid}',this.dataset.key)" role="button" title="${ar?'دوس تشوف تشكيلته ونقطه':'Tap to see his squad and points'}"`:'';
+    return `<div class="mfBox${tap?' tap':''}"${tap}><span class="t">${title}</span>${name?`<span class="n">${esc(name)} 👁️</span>`:''}<b>${num}</b></div>`;
   };
-  return `<div class="stats">
+  return `<div class="mfBoxes">
     ${box(ar?'📊 الأفريدج':'📊 Average',null,avg??0)}
-    ${box(ar?'👑 الأعلى تحقيقًا للنقاط في الجولة':'👑 Highest this round',hi,hi?hi.pts:'—')}
+    ${box(ar?'👑 الأعلى في الجولة':'👑 Highest this round',hi,hi?hi.pts:'—')}
     ${box(ar?'🏆 الأعلى عمومًا':'🏆 Highest overall',ov,ov?ov.pts:'—')}
   </div>`;
 }
@@ -2698,7 +2741,10 @@ function leaguesHtml(c,s){
     classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'}</h3>
       <p class="note">${ar?'جارٍ تحميل الترتيب العالمي من السيرفر…':'Loading the global ranking…'}</p></div>`;
   }
-  return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')+leaguesHtmlInner(c,s,myPts);
+  const ins=insightsCache[c.id];
+  return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')
+    +dreamTeamHtml(c,ins)+transfersHtml(c,ins)
+    +privateLeaguesHtml(c)+leaguesHtmlInner(c,s,myPts);
 }
 /* Head-to-head league between the 18 participants, starting next round
    (GW3): 17 rounds, everyone plays everyone once, no previous results.
@@ -2820,10 +2866,16 @@ function fixturesHtml(c){
   const upcoming=c.fixtures.filter(f=>f.state!=='post'&&new Date(f.date).getTime()>now-3*3600e3).sort((a,b)=>new Date(a.date)-new Date(b.date)).slice(0,60);
   const recent=c.fixtures.filter(f=>f.state==='post').sort((a,b)=>new Date(b.date)-new Date(a.date)).slice(0,20);
   const row=f=>{const live=f.state==='in'&&new Date(f.date).getTime()<=now&&now-new Date(f.date).getTime()<3*3600e3;
-    return `<div class="fixture"><span class="tm">${esc(teamOf(c,f.home).name)}</span>
+    const dh=difficulty(c,f.away,f),da=difficulty(c,f.home,f);
+    return `<div class="fixture"><span class="tm">${esc(teamOf(c,f.home).name)}
+    <span class="diffPill d${dh}">${dh}</span></span>
     <span class="sc">${live?'<span class="liveTag">'+t().live+'</span><br>':''}${f.state==='pre'?new Date(f.date).toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):(f.hs+' - '+f.as)}</span>
-    <span class="tm away">${esc(teamOf(c,f.away).name)}</span></div>`;};
-  return `<div class="panel"><h3>${t().fixtures}</h3>${upcoming.map(row).join('')||'<p class="note">—</p>'}
+    <span class="tm away"><span class="diffPill d${da}">${da}</span>
+    ${esc(teamOf(c,f.away).name)}</span></div>`;};
+  return `<div class="panel"><h3>${t().fixtures}</h3>
+  <p class="note">${settings.lang==='ar'
+    ?'الرقم جنب كل فريق درجة صعوبة ماتشه من 1 الأسهل لـ5 الأصعب'
+    :'The number is match difficulty, 1 easiest to 5 hardest'}</p>${upcoming.map(row).join('')||'<p class="note">—</p>'}
   <h3 class="mt">${t().last5}</h3>${recent.map(row).join('')}</div>`;
 }
 function tableHtml(c){
@@ -2832,6 +2884,319 @@ function tableHtml(c){
   ${g.entries.map(e=>`<tr><td>${e.pos}</td><td class="tn">${esc(teamOf(c,e.team).name)}</td><td>${e.played}</td><td>${e.won}</td><td>${e.drawn}</td><td>${e.lost}</td><td>${e.gd}</td><td><b>${e.pts}</b></td></tr>`).join('')}
   </table></div>`).join('');
 }
+
+/* ---------- bundled 4.1: insights / private leagues / compare ----------
+   Elegant, organised surfaces (owner: «كله يكون مرتب وبشكل شيك
+   فعلا»): one hero panel per feature, three clean summary boxes,
+   no clutter rows. Data is server-computed from real squads. */
+const insightsCache={},insightsAt={},privateLeaguesCache={};
+function inject41Styles(){
+  if(!document.head||document.getElementById('mf41css'))return;
+  const st=document.createElement('style');st.id='mf41css';
+  st.textContent=`
+  .mfHero{background:linear-gradient(150deg,#0e3d22,#07240f 70%);
+    border:1px solid rgba(242,201,76,.35);border-radius:20px;
+    padding:16px;margin:12px 0;box-shadow:0 10px 28px rgba(0,0,0,.35)}
+  .mfHero h3{margin:0 0 4px;color:var(--gold);font-size:17px}
+  .mfHero .sub{color:#cdeeda;font-size:12.5px;margin:0 0 12px}
+  .mfBoxes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .mfBox{background:rgba(255,255,255,.06);border:1px solid
+    rgba(255,255,255,.12);border-radius:16px;padding:12px 6px;
+    text-align:center;min-width:0}
+  .mfBox .t{display:block;font-size:11.5px;color:#a9cbb4;
+    font-weight:700;line-height:1.35}
+  .mfBox .n{display:block;font-weight:800;font-size:13px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    margin-top:3px}
+  .mfBox b{display:block;font-size:21px;color:var(--gold);
+    margin-top:2px}
+  .mfBox.tap{cursor:pointer}
+  .mfBox.tap:active{transform:scale(.98)}
+  .mfList{margin-top:10px}
+  .mfRow{display:flex;align-items:center;gap:10px;padding:9px 2px;
+    border-bottom:1px solid rgba(255,255,255,.09)}
+  .mfRow:last-child{border-bottom:0}
+  .mfRow .grow{flex:1;min-width:0}
+  .mfRow .grow b{display:block;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;font-size:14px}
+  .mfRow .grow span{color:#a9cbb4;font-size:12px}
+  .mfRow .val{font-weight:900;color:var(--gold);font-size:15px}
+  .mfCols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:520px){.mfCols{grid-template-columns:1fr}}
+  .mfColTitle{font-weight:900;font-size:13.5px;margin:4px 0 2px}
+  .diffPill{display:inline-block;min-width:22px;text-align:center;
+    border-radius:8px;padding:2px 6px;font-weight:900;font-size:11px;
+    color:#fff}
+  .diffPill.d1{background:#16a34a}.diffPill.d2{background:#65a30d}
+  .diffPill.d3{background:#ca8a04}.diffPill.d4{background:#ea580c}
+  .diffPill.d5{background:#dc2626}
+  .mfAlert{background:linear-gradient(150deg,#3d2a06,#241a02);
+    border:1px solid rgba(242,201,76,.5);border-radius:16px;
+    padding:12px 14px;margin:12px 0;font-size:13.5px}
+  .mfAlert b{color:var(--gold)}
+  .cmpTable{width:100%;border-collapse:collapse;font-size:13.5px}
+  .cmpTable td,.cmpTable th{padding:9px 6px;
+    border-bottom:1px solid rgba(255,255,255,.12);text-align:center}
+  .cmpTable td:first-child{color:#c9c9c9;text-align:start;
+    font-weight:700}
+  .cmpTable .win{color:var(--gold);font-weight:900}
+  .codeChip{display:inline-block;background:rgba(242,201,76,.14);
+    border:1px dashed rgba(242,201,76,.6);color:var(--gold);
+    border-radius:10px;padding:3px 10px;font-weight:900;
+    letter-spacing:1px}`;
+  document.head.appendChild(st);
+}
+async function refreshInsights(force,cid){
+  cid=cid||compId;if(!cid||!hasServerSession())return;
+  if(!force&&Date.now()-(insightsAt[cid]||0)<30000)return;
+  insightsAt[cid]=Date.now();
+  try{
+    const [ins,pl]=await Promise.all([
+      apiFetch('/insights/'+encodeURIComponent(cid)),
+      apiFetch('/private-leagues/'+encodeURIComponent(cid))
+        .catch(()=>null)]);
+    insightsCache[cid]=ins;
+    if(pl)privateLeaguesCache[cid]=pl.leagues||[];
+    scheduleDeadlineAlert(cid,ins);
+    if(compId===cid&&['leagues','fixtures','team','points']
+        .includes(tab))render();
+  }catch(e){}
+}
+function scheduleDeadlineAlert(cid,ins){
+  try{
+    if(!ins||!ins.deadline)return;
+    const at=+ins.deadline-2*3600e3;
+    if(at<=Date.now())return;
+    const key='mf-deadline-alert-'+cid+'-'+ins.deadline;
+    if(localStorage.getItem(key))return;
+    const c=DATA.competitions.find(x=>x.id===cid);
+    const title='⏰ ديدلاين '+(c?challengeCompName(c):cid);
+    const body='فاضل ساعتين على الديدلاين — رتّب تشكيلتك والكابتن.';
+    if(window.Android&&Android.scheduleDeadlineNotification){
+      Android.scheduleDeadlineNotification(at,title,body);
+      localStorage.setItem(key,'1');
+    }
+  }catch(e){}
+}
+window.enableAlerts=async function(){
+  const ar=settings.lang==='ar';
+  if(window.Android&&Android.scheduleDeadlineNotification){
+    toast(ar?'🔔 التنبيهات شغالة، هنبهك قبل الديدلاين بساعتين'
+      :'🔔 Alerts on — we will warn you 2h before the deadline');
+    refreshInsights(true);return;
+  }
+  if(typeof Notification==='undefined'){
+    toast(ar?'الإشعارات مش مدعومة هنا':'Notifications unsupported');
+    return;
+  }
+  const perm=await Notification.requestPermission();
+  toast(perm==='granted'
+    ?(ar?'🔔 التنبيهات شغالة':'🔔 Alerts on')
+    :(ar?'لازم تسمح بالإشعارات من المتصفح':'Allow notifications'));
+};
+function alertsBannerHtml(c){
+  const ins=insightsCache[c.id];
+  if(!ins)return'';
+  const ar=settings.lang==='ar';let h='';
+  if(ins.deadline&&+ins.deadline>Date.now()
+      &&+ins.deadline-Date.now()<48*3600e3){
+    const when=new Date(+ins.deadline).toLocaleString(
+      ar?'ar-EG':settings.lang,
+      {weekday:'long',day:'numeric',month:'long',
+       hour:'2-digit',minute:'2-digit'});
+    h+=`<div class="mfAlert">⏰ <b>${ar?'الديدلاين':'Deadline'}:</b>
+      ${esc(when)} — ${ar?'رتّب تشكيلتك والكابتن قبل ما يقفل'
+      :'set your lineup and captain before it locks'}</div>`;
+  }
+  if(ins.alerts&&ins.alerts.length){
+    h+=`<div class="mfAlert">🚑 <b>${ar?'تنبيه لاعبين في فريقك'
+      :'Squad availability alert'}:</b><br>`+
+      ins.alerts.map(a=>esc(a.name)+
+        (a.news?' — '+esc(a.news):'')).join('<br>')+'</div>';
+  }
+  return h;
+}
+function dreamTeamHtml(c,ins){
+  const ar=settings.lang==='ar';
+  const dt=ins&&ins.dreamTeam;
+  if(!dt||!dt.players||!dt.players.length)
+    return `<div class="mfHero"><h3>🌟 ${ar?'فريق الأحلام':'Dream Team'}</h3>
+      <p class="sub">${ar?'هيظهر أول ما الجولة تبدأ وتتحسب النقط'
+      :'Appears once the round starts and points count'}</p></div>`;
+  const rows=[1,2,3,4].map(pos=>{
+    const ps=dt.players.filter(x=>x.pos===pos);
+    if(!ps.length)return'';
+    return `<div class="mfRow"><span class="grow"><b>${
+      ps.map(x=>{const p=playerOf(c,x.id);
+        return esc(p?p.name:x.id)+' ('+x.pts+')';}).join(' · ')
+      }</b><span>${t().pos[pos]}</span></span></div>`;
+  }).join('');
+  return `<div class="mfHero"><h3>🌟 ${ar?'فريق الأحلام':'Dream Team'}
+    <span class="note">${esc(dt.formation||'')}</span></h3>
+    <p class="sub">${ar?'أعلى 11 لاعب جابوا نقاط في الجولة'
+    :'The highest-scoring XI of the round'}</p>
+    <div class="mfBoxes" style="grid-template-columns:1fr">
+      <div class="mfBox"><span class="t">${ar?'مجموع فريق الأحلام'
+      :'Dream Team total'}</span><b>${dt.total}</b></div></div>
+    <div class="mfList">${rows}</div></div>`;
+}
+function transfersHtml(c,ins){
+  const ar=settings.lang==='ar';
+  const list=(arr,icon)=>arr&&arr.length?arr.map(x=>{
+    const p=playerOf(c,x.id);
+    return `<div class="mfRow"><span class="grow"><b>${icon} ${
+      esc(p?p.name:x.id)}</b><span>${p?esc(teamOf(c,p.team).name):''}
+      </span></span><span class="val">${x.count}</span></div>`;
+  }).join(''):`<p class="note">${ar?'لسه مفيش انتقالات متسجلة في الجولة دي'
+    :'No transfers recorded this round yet'}</p>`;
+  return `<div class="mfHero"><h3>🔁 ${ar?'حركة الانتقالات':'Transfer activity'}</h3>
+    <p class="sub">${ar?'من تشكيلات المشتركين الحقيقية في القسم ده'
+    :'From real squads in this section'} · ${ins?ins.teams:0} ${
+    ar?'فريق':'teams'}</p>
+    <div class="mfCols">
+      <div><div class="mfColTitle">📈 ${ar?'الأكتر شراءً':'Most bought'}</div>
+        ${list(ins&&ins.mostIn,'⬆️')}</div>
+      <div><div class="mfColTitle">📉 ${ar?'الأكتر بيعًا':'Most sold'}</div>
+        ${list(ins&&ins.mostOut,'⬇️')}</div>
+    </div></div>`;
+}
+function privateLeaguesHtml(c){
+  const ar=settings.lang==='ar';
+  const leagues=privateLeaguesCache[c.id]||[];
+  const blocks=leagues.map(lg=>`<div class="mfHero">
+    <h3>👑 ${esc(lg.name)}</h3>
+    <p class="sub">${ar?'كود الدعوة':'Invite code'}
+      <span class="codeChip">${esc(lg.code)}</span>
+      ${lg.owner?(ar?' · انت صاحب الدوري':' · you own it'):''}</p>
+    <table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th></tr>
+    ${lg.standings.map((m,i)=>personRowHtml(c.id,m,i)).join('')}
+    </table>
+    <div class="flex mt"><button class="btn ghost small"
+      onclick="leavePrivateLeague(${lg.id})">${ar?'اخرج من الدوري'
+      :'Leave league'}</button></div></div>`).join('');
+  return `<div class="mfHero"><h3>🔐 ${ar?'دورياتي الخاصة':'My private leagues'}</h3>
+    <p class="sub">${ar?'اعمل دوري بكود دعوة لصحابك، غير الترتيب العالمي'
+    :'Create an invite-code league for your friends'}</p>
+    <div class="flex">
+      <button class="btn gold" onclick="privateLeagueForm()">${ar
+        ?'➕ اعمل دوري خاص':'➕ Create private league'}</button>
+      <button class="btn ghost" onclick="joinPrivateForm()">${ar
+        ?'🔑 ادخل بكود':'🔑 Join with code'}</button>
+      <button class="btn ghost" onclick="enableAlerts()">🔔 ${
+        ar?'فعّل التنبيهات':'Enable alerts'}</button>
+    </div></div>${blocks}`;
+}
+window.privateLeagueForm=function(){
+  const ar=settings.lang==='ar';
+  openSheet(`<h3>🔐 ${ar?'دوري خاص جديد':'New private league'}</h3>
+    <label>${ar?'اسم الدوري':'League name'}</label>
+    <input id="plname" maxlength="60">
+    <button class="btn gold mt" onclick="createPrivateLeague()">${
+      ar?'اعمل الدوري':'Create'}</button>`);
+};
+window.createPrivateLeague=async function(){
+  const name=$('#plname').value.trim();
+  if(!name){toast(settings.lang==='ar'?'اكتب اسم الدوري':'Name it');return;}
+  try{
+    const out=await apiFetch('/private-leagues',{method:'POST',
+      body:JSON.stringify({compId:compId,name})});
+    closeSheet();await refreshInsights(true);
+    toast('👑 '+out.league.name+' · '+out.league.code);
+    render();
+  }catch(e){toast(e.message||'error');}
+};
+window.joinPrivateForm=function(){
+  const ar=settings.lang==='ar';
+  openSheet(`<h3>🔑 ${ar?'ادخل دوري خاص':'Join private league'}</h3>
+    <label>${ar?'كود الدعوة':'Invite code'}</label>
+    <input id="plcode" placeholder="MF-XXXXXX"
+      style="text-transform:uppercase">
+    <button class="btn gold mt" onclick="joinPrivateLeague()">${
+      ar?'ادخل':'Join'}</button>`);
+};
+window.joinPrivateLeague=async function(){
+  const code=$('#plcode').value.trim().toUpperCase();
+  if(!code)return;
+  try{
+    const out=await apiFetch('/private-leagues/join',{method:'POST',
+      body:JSON.stringify({code})});
+    closeSheet();
+    if(out.league.comp&&out.league.comp!==compId){
+      compId=out.league.comp;
+      localStorage.setItem(userPrefix()+'mf-comp',compId);
+    }
+    await refreshInsights(true);
+    toast('👑 '+out.league.name);render();
+  }catch(e){toast(e.message||'error');}
+};
+window.leavePrivateLeague=async function(id){
+  try{
+    await apiFetch('/private-leagues/leave',{method:'POST',
+      body:JSON.stringify({id})});
+    await refreshInsights(true);render();
+  }catch(e){toast(e.message||'error');}
+};
+function ownershipLine(c,p){
+  const ins=insightsCache[c.id];
+  const row=ins&&ins.players?ins.players[p.id]:null;
+  const ar=settings.lang==='ar';
+  if(!row)return'';
+  return `<p class="note">👥 ${ar?'الملكية':'Owned'} <b>${
+    row.ownedPct}%</b> · © ${ar?'الكابتن':'Captain'} <b>${
+    row.captainPct}%</b> · 🔁 ${ar?'شراء':'In'} ${row.transfersIn}
+    / ${ar?'بيع':'Out'} ${row.transfersOut}</p>`;
+}
+window.comparePlayer=function(id){
+  const c=comp(),p=playerOf(c,id),ar=settings.lang==='ar';
+  const others=c.players.filter(x=>x.pos===p.pos&&x.id!==id)
+    .sort((a,b)=>b.points-a.points).slice(0,120);
+  openSheet(`<h3>⚖️ ${ar?'قارن':'Compare'} ${esc(p.name)}</h3>
+    <label>${ar?'قارنه مع':'Compare with'}</label>
+    <select id="cmpSel" onchange="renderCompare('${id}',this.value)">
+      ${others.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}
+        · ${esc(teamOf(c,x.team).short)} · ${fmt(x.price)}</option>`)
+        .join('')}</select>
+    <div id="cmpBody"></div>`);
+  if(others.length)renderCompare(id,others[0].id);
+};
+window.renderCompare=function(idA,idB){
+  const c=comp(),a=playerOf(c,idA),b=playerOf(c,idB);
+  const ar=settings.lang==='ar';
+  const ins=insightsCache[c.id];
+  const own=x=>ins&&ins.players&&ins.players[x.id]
+    ?ins.players[x.id].ownedPct:null;
+  const nextDiff=x=>{
+    const f=nextFixture(c,x.team);if(!f)return null;
+    const opp=f.home===x.team?f.away:f.home;
+    return difficulty(c,opp,f);
+  };
+  const rows=[
+    [ar?'السعر':'Price',fmt(a.price),fmt(b.price),null],
+    [ar?'النقاط':'Points',a.points,b.points,1],
+    [ar?'أهداف':'Goals',a.goals,b.goals,1],
+    [ar?'أسيست':'Assists',a.assists,b.assists,1],
+    [ar?'مشاركات':'Apps',a.apps,b.apps,1],
+    [ar?'الملكية %':'Owned %',own(a),own(b),1],
+    [ar?'صعوبة الماتش الجاي':'Next difficulty',
+      nextDiff(a),nextDiff(b),-1],
+  ];
+  const cell=(v,other,dir)=>{
+    if(v==null)return'<td>—</td>';
+    const win=dir&&other!=null&&((dir>0&&v>other)||(dir<0&&v<other));
+    return `<td class="${win?'win':''}">${esc(String(v))}</td>`;
+  };
+  $('#cmpBody').innerHTML=`<table class="cmpTable">
+    <tr><th></th><th>${esc(a.name)}<br><span class="note">${
+      esc(teamOf(c,a.team).name)}</span></th>
+      <th>${esc(b.name)}<br><span class="note">${
+      esc(teamOf(c,b.team).name)}</span></th></tr>
+    ${rows.map(([label,va,vb,dir])=>`<tr><td>${label}</td>${
+      cell(va,vb,dir)}${cell(vb,va,dir)}</tr>`).join('')}
+    </table>
+    <p class="note">${ar?'الأرقام من بيانات القسم والملكية من تشكيلات المشتركين الحقيقية'
+    :'Stats from section data; ownership from real squads'}</p>`;
+};
+
 /* ---------- modal ---------- */
 function openSheet(html){
   $('#modal').innerHTML=`<div class="modal" onclick="if(event.target===this)closeSheet()"><div class="sheet">${html}
