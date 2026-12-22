@@ -934,15 +934,20 @@ function cafccMatchPoints(pos,st={}){
    Owner rules: captain doubles every round and cannot change after the
    deadline (23:59 Cairo, night before the round's first match); triple
    captain x3 once in the group stage (rounds 3-6) and once in the
-   knockouts (round 7+). The installed app has two bugs this fixes from
-   the server alone, with no app update: confirming transfers silently
-   deactivates an armed triple (usesLeft already spent, so the x3 was
-   lost), and the triple toggle ignores the deadline. Every cafcc state
-   save is snapshotted with the server receipt time; a round is scored
-   from the last snapshot at or before its deadline, frozen into
-   cafcc_locks, so captain/triple/squad changes after the deadline can
-   never rewrite the round, and the triple extra counts in the league
-   as soon as the captain's live stats arrive, not at round end. */
+   knockouts (round 7+). From the moment a deadline closes, «فريقي» is
+   the NEXT round's team: every later squad/captain/vice/chip edit is
+   kept for that next round and must never rewrite the round that just
+   locked. Every cafcc state save is snapshotted with the server receipt
+   time; a round is scored only from the last snapshot at or before its
+   deadline (or a state provably last saved by then), frozen into
+   cafcc_locks. A post-deadline state is never used as a fallback lock:
+   with no pre-deadline proof there is no locked squad for that round,
+   rather than counting next-round edits in it. Round 3 is the one
+   legacy exception for locks that already existed before this proof
+   rule, because history recording itself only started after round 3;
+   those locks are kept unless pre-deadline/earlier evidence proves a
+   different snapshot. The triple extra counts in the league as soon as
+   the captain's live stats arrive, not at round end. */
 function cafccCairoOffsetMs(ms){
   const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',
     year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',
@@ -978,7 +983,49 @@ function cafccSnapshotFromState(raw){
   return {squad:ids(s.squad,15),xi:ids(s.xi,11),bench:ids(s.bench,4),
     captain:typeof s.captain==='string'?s.captain:null,
     vice:typeof s.vice==='string'?s.vice:null,
-    tripleGroups:chip('tripleGroups'),tripleKO:chip('tripleKO')};
+    tripleGroups:chip('tripleGroups'),tripleKO:chip('tripleKO'),
+    wildcard:chip('wildcard'),addition:chip('addition'),
+    groupReset:chip('groupReset')};
+}
+function cafccNormalizeSnapshot(snap){
+  const s=snap&&typeof snap==='object'?snap:{};
+  const chip=k=>{const c=s[k]||{};const active=!!c.active;
+    return {active,usesLeft:Number.isFinite(+c.usesLeft)?+c.usesLeft:(active?0:1)};};
+  const ids=(a,max)=>Array.isArray(a)?a.filter(x=>typeof x==='string').slice(0,max):[];
+  return {squad:ids(s.squad,15),xi:ids(s.xi,11),bench:ids(s.bench,4),
+    captain:typeof s.captain==='string'?s.captain:null,
+    vice:typeof s.vice==='string'?s.vice:null,
+    tripleGroups:chip('tripleGroups'),tripleKO:chip('tripleKO'),
+    wildcard:chip('wildcard'),addition:chip('addition'),
+    groupReset:chip('groupReset')};
+}
+function cafccSnapshotKey(snap){
+  const s=cafccNormalizeSnapshot(snap);
+  return JSON.stringify([s.squad,s.xi,s.bench,s.captain,s.vice,
+    s.tripleGroups,s.tripleKO,s.wildcard,s.addition,s.groupReset]);
+}
+function cafccParseSnapshot(raw){
+  try{return cafccNormalizeSnapshot(JSON.parse(raw));}catch(e){return null;}
+}
+/* What the installed app should treat as the current round. While a
+   round is live its points stay on screen; once every match is over,
+   the team being edited is the next round's, so the app must stop
+   applying the finished round's player points (and any chip just armed
+   for the next round) to each other. Internal league scoring keeps
+   using the finished round until the next round's feed exists. */
+function cafccLiveForApp(live,nowMs){
+  if(!live||typeof live!=='object')return live;
+  const round=+live.currentRound||3;
+  const window=cafccRoundWindow(live,round);
+  const at=Number.isFinite(+nowMs)?+nowMs:Date.now();
+  const finished=!!(window&&(window.allPost||at>=window.end));
+  const afterDeadline=!!(window&&at>window.deadline);
+  return {...live,
+    currentRound:finished?round+1:round,
+    scoringRound:round,
+    nextRound:afterDeadline?round+1:round,
+    deadline:window?window.deadline:null,
+    roundFinished:finished};
 }
 /* A triple whose use was spent but which is not active was lost by the
    app's confirm-transfers deactivation (a deliberate toggle-off refunds
@@ -1008,77 +1055,145 @@ function cafccTripleForRound(snap,round,consumed){
 async function cafccConsumedChips(userId){
   const out={};
   for(const r of await dbAll('SELECT round,snapshot FROM cafcc_locks WHERE user_id=? ORDER BY round',[userId])){
-    let snap;try{snap=JSON.parse(r.snapshot);}catch(e){continue;}
+    const snap=cafccParseSnapshot(r.snapshot);if(!snap)continue;
     const k=cafccTripleForRound(snap,+r.round,out);
     if(k&&out[k]==null)out[k]=+r.round;
   }
   return out;
 }
-async function cafccLockSnapshot(userId,round,window,fallbackSnap){
-  const row=await dbGet('SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',[userId,round]);
-  if(row){try{return JSON.parse(row.snapshot);}catch(e){}}
-  let snap=null;
-  if(window){
-    const h=await dbGet(`SELECT snapshot FROM cafcc_history
-      WHERE user_id=? AND at<=? ORDER BY at DESC LIMIT 1`,[userId,window.deadline]);
-    if(h){try{snap=JSON.parse(h.snapshot);}catch(e){}}
+/* Resolve (and if needed repair) the frozen snapshot for one round.
+   fallbackSnap is the participant's current state and fallbackAt its
+   last-save time; it may only stand in for a pre-deadline snapshot when
+   that save time proves it predates the deadline. Returns
+   {snap,source,repaired} — snap is null when nothing provably
+   pre-deadline exists, so next-round edits score nothing in this round
+   instead of being frozen into it. */
+async function cafccLockSnapshot(userId,round,window,fallbackSnap,fallbackAt){
+  const deadline=window?window.deadline:null;
+  const row=await dbGet(
+    'SELECT snapshot,locked_at FROM cafcc_locks WHERE user_id=? AND round=?',
+    [userId,round]);
+  const existing=row?cafccParseSnapshot(row.snapshot):null;
+  let pre=null;
+  if(deadline!=null){
+    const h=await dbGet(`SELECT snapshot,at FROM cafcc_history
+      WHERE user_id=? AND at<=? ORDER BY at DESC LIMIT 1`,[userId,deadline]);
+    if(h)pre={snap:cafccParseSnapshot(h.snapshot),at:+h.at};
   }
-  if(!snap)snap=fallbackSnap;
-  if(snap&&Date.now()>((window&&window.deadline)||0)){
+  if(pre&&pre.snap){
+    if(existing&&cafccSnapshotKey(existing)===cafccSnapshotKey(pre.snap))
+      return {snap:existing,source:'pre-deadline-history',repaired:false};
+    if(deadline!=null&&Date.now()>deadline){
+      await dbRun(`INSERT INTO cafcc_locks(user_id,round,snapshot,locked_at)
+        VALUES(?,?,?,?) ON CONFLICT(user_id,round) DO UPDATE SET
+        snapshot=excluded.snapshot,locked_at=excluded.locked_at`,
+        [userId,round,JSON.stringify(pre.snap),now()]);
+    }
+    return {snap:pre.snap,source:'pre-deadline-history',
+      repaired:!!existing};
+  }
+  if(existing&&deadline!=null&&Date.now()<=deadline){
+    /* A lock must never freeze a round before its deadline. */
+    await dbRun('DELETE FROM cafcc_locks WHERE user_id=? AND round=?',
+      [userId,round]);
+    return {snap:fallbackSnap?cafccNormalizeSnapshot(fallbackSnap):null,
+      source:'open-round',repaired:true};
+  }
+  if(existing&&round>3&&deadline!=null&&Date.now()>deadline){
+    /* History recording predates every round after round 3, so a lock
+       with no pre-deadline history was frozen from a post-deadline
+       state — unless the current state itself provably predates the
+       deadline and matches the lock. Remove it rather than score
+       next-round edits in this round. */
+    const proven=fallbackSnap&&Number.isFinite(+fallbackAt)&&
+      +fallbackAt<=deadline&&
+      cafccSnapshotKey(fallbackSnap)===cafccSnapshotKey(existing);
+    if(!proven){
+      await dbRun('DELETE FROM cafcc_locks WHERE user_id=? AND round=?',
+        [userId,round]);
+      return {snap:null,source:'invalid-post-deadline-lock',repaired:true};
+    }
+    return {snap:existing,source:'pre-deadline-state',repaired:false};
+  }
+  if(existing){
+    /* No pre-deadline history. If the lock was created after an earlier
+       recorded state and differs from it, the lock was frozen from a
+       later (next-round) state: restore the earliest recorded state,
+       which is the closest evidence to the deadline. A lock created
+       before any history is earlier evidence than later edits, so it
+       stands — that is the round-3 legacy case. */
+    const first=await dbGet(`SELECT snapshot,at FROM cafcc_history
+      WHERE user_id=? ORDER BY at ASC LIMIT 1`,[userId]);
+    if(first&&+row.locked_at>+first.at){
+      const firstSnap=cafccParseSnapshot(first.snapshot);
+      if(firstSnap&&cafccSnapshotKey(firstSnap)!==cafccSnapshotKey(existing)){
+        await dbRun(`UPDATE cafcc_locks SET snapshot=?,locked_at=?
+          WHERE user_id=? AND round=?`,
+          [JSON.stringify(firstSnap),now(),userId,round]);
+        return {snap:firstSnap,source:'earliest-history',repaired:true};
+      }
+    }
+    return {snap:existing,source:'existing-lock',repaired:false};
+  }
+  if(deadline==null||Date.now()<=deadline)
+    return {snap:fallbackSnap?cafccNormalizeSnapshot(fallbackSnap):null,
+      source:'open-round',repaired:false};
+  if(fallbackSnap&&Number.isFinite(+fallbackAt)&&+fallbackAt<=deadline){
+    const snap=cafccNormalizeSnapshot(fallbackSnap);
     await dbRun(`INSERT INTO cafcc_locks(user_id,round,snapshot,locked_at)
       VALUES(?,?,?,?) ON CONFLICT(user_id,round) DO NOTHING`,
       [userId,round,JSON.stringify(snap),now()]);
-    const fresh=await dbGet('SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',[userId,round]);
-    if(fresh){try{return JSON.parse(fresh.snapshot);}catch(e){}}
+    const fresh=await dbGet(
+      'SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',
+      [userId,round]);
+    return {snap:fresh?cafccParseSnapshot(fresh.snapshot):snap,
+      source:'pre-deadline-state',repaired:false};
   }
-  return snap;
+  return {snap:null,source:'no-pre-deadline-proof',repaired:false};
 }
-/* Record a cafcc state save: snapshot it for deadline locking, repair a
-   lost triple in the stored state (so the app shows x3 on next open via
-   pullSync), and revert captain/triple/squad edits made while the round
-   is locked back to the frozen snapshot, refunding a triple armed late. */
+/* Record a cafcc state save: snapshot it with the server receipt time
+   and repair a lost triple in the stored state (so the app shows x3 on
+   next open via pullSync). Once a deadline has closed the saved team
+   is the NEXT round's team, so edits are kept exactly as sent — never
+   reverted to the frozen round and never refunded — while the locked
+   round is resolved only from pre-deadline evidence. */
 async function cafccRecordState(userId,stateObj){
   const snap=cafccSnapshotFromState(stateObj);
   let live=null,window=null;
   try{live=await cafccLive.getLive();
     window=cafccRoundWindow(live,live.currentRound||3);}catch(e){}
-  const consumed=await cafccConsumedChips(userId);
-  const upcoming=window?(Date.now()>window.end?window.round+1:window.round):3;
-  const prevRow=await dbGet(`SELECT snapshot FROM cafcc_history
+  const afterDeadline=!!(window&&Date.now()>window.deadline);
+  const upcoming=window?(afterDeadline?window.round+1:window.round):3;
+  const prevRow=await dbGet(`SELECT snapshot,at FROM cafcc_history
     WHERE user_id=? ORDER BY at DESC LIMIT 1`,[userId]);
-  let prev=null;if(prevRow){try{prev=JSON.parse(prevRow.snapshot);}catch(e){}}
+  const prev=prevRow?cafccParseSnapshot(prevRow.snapshot):null;
+  let lock=null;
+  if(afterDeadline){
+    /* Prove the locked round from the previous recorded/stored state,
+       never from the edit that just arrived for the next round. */
+    const stored=await dbGet(
+      "SELECT state,updated_at FROM states WHERE user_id=? AND comp_id='cafcc'",
+      [userId]);
+    const storedSnap=stored?cafccSnapshotFromState(stored.state):null;
+    const fallback=prev||storedSnap;
+    const fallbackAt=prevRow?+prevRow.at:(stored?+stored.updated_at:null);
+    lock=await cafccLockSnapshot(userId,window.round,window,fallback,fallbackAt);
+  }
+  const consumed=await cafccConsumedChips(userId);
   const repaired=cafccRepairTriple(prev,snap,consumed,upcoming);
-  let raw=stateObj,changed=repaired.length>0,locked=false;
+  let raw=stateObj,changed=repaired.length>0;
   if(changed&&raw&&typeof raw==='object'){
     raw=JSON.parse(JSON.stringify(raw));raw.cafcc=raw.cafcc||{};
     for(const k of repaired)raw.cafcc[k]={...(raw.cafcc[k]||{}),active:true,usesLeft:0};
-  }
-  if(window&&Date.now()>window.deadline&&Date.now()<window.end){
-    locked=true;
-    const lockSnap=await cafccLockSnapshot(userId,window.round,window,prev||snap);
-    if(lockSnap){
-      const differs=JSON.stringify([snap.squad,snap.xi,snap.bench,snap.captain,snap.vice,
-        snap.tripleGroups.active,snap.tripleKO.active])!==
-        JSON.stringify([lockSnap.squad,lockSnap.xi,lockSnap.bench,lockSnap.captain,
-        lockSnap.vice,lockSnap.tripleGroups.active,lockSnap.tripleKO.active]);
-      if(differs){
-        raw=JSON.parse(JSON.stringify(raw||{}));
-        raw.squad=lockSnap.squad;raw.xi=lockSnap.xi;raw.bench=lockSnap.bench;
-        raw.captain=lockSnap.captain;raw.vice=lockSnap.vice;
-        raw.cafcc=raw.cafcc||{};
-        for(const k of ['tripleGroups','tripleKO'])
-          raw.cafcc[k]={...(raw.cafcc[k]||{}),active:lockSnap[k].active,
-            usesLeft:lockSnap[k].usesLeft};
-        changed=true;
-      }
-      Object.assign(snap,JSON.parse(JSON.stringify(lockSnap)));
-    }
+    Object.assign(snap,cafccSnapshotFromState(raw));
   }
   await dbRun('INSERT INTO cafcc_history(user_id,at,snapshot) VALUES(?,?,?)',
     [userId,now(),JSON.stringify(snap)]);
   await dbRun('DELETE FROM cafcc_history WHERE user_id=? AND at<?',
     [userId,now()-180*86400e3]);
-  return {state:raw,changed,locked,repaired};
+  return {state:raw,changed,locked:afterDeadline,
+    scoringRound:window?window.round:null,nextRound:upcoming,
+    lockSource:lock?lock.source:null,repaired};
 }
 let cafccRecomputeAt=0,cafccRecomputeKey='',cafccRecomputing=null;
 async function recomputeCafccLeague(force,liveOverride){
@@ -1089,8 +1204,8 @@ async function recomputeCafccLeague(force,liveOverride){
     if(!seeds.length)return {updated:0,skipped:'no-claimed'};
     const states=new Map();
     for(const r of await dbAll(
-      "SELECT user_id,state FROM states WHERE comp_id='cafcc'"))
-      states.set(r.user_id,r.state);
+      "SELECT user_id,state,updated_at FROM states WHERE comp_id='cafcc'"))
+      states.set(r.user_id,r);
     const manual=await cafccManualData();
     const live=mergeCafccManual(liveOverride||await cafccLive.getLive(),manual);
     const round=live.currentRound||3;
@@ -1098,7 +1213,7 @@ async function recomputeCafccLeague(force,liveOverride){
       return {updated:0,skipped:'no-live'};
     const window=cafccRoundWindow(live,round);
     const histMax=await dbGet('SELECT MAX(at) AS m FROM cafcc_history');
-    const key=[manual.updatedAt||'',live.updatedAt||'',round,
+    const key=['next-round-lock-v1',manual.updatedAt||'',live.updatedAt||'',round,
       histMax&&histMax.m||''].join('|');
     if(!force&&key===cafccRecomputeKey)
       return {updated:0,skipped:'cached',round};
@@ -1133,14 +1248,36 @@ async function recomputeCafccLeague(force,liveOverride){
         const tid=CAFCC_TEAMS[cafccNorm(nm)];if(tid)teamPost.add(tid);
       }
     }
-    let updated=0;
+    let updated=0,corrected=0,repairedLocks=0,noPreDeadline=0;
+    const afterDeadline=!!(window&&Date.now()>window.deadline);
     for(const seed of seeds){
-      const fallback=cafccSnapshotFromState(states.get(seed.claimed_by)||'{}');
+      const stored=states.get(seed.claimed_by);
+      const fallback=cafccSnapshotFromState(stored?stored.state:'{}');
+      const lock=await cafccLockSnapshot(seed.claimed_by,round,window,
+        fallback,stored?+stored.updated_at:null);
+      if(lock.repaired)repairedLocks++;
+      const snap=lock.snap;
+      const squad=snap?(snap.squad||[]).filter(id=>byId.has(id)):[];
+      if(!snap||squad.length<11){
+        if(afterDeadline){
+          /* No provably pre-deadline squad: remove any points/H2H that
+             next-round edits may have contaminated, back to the
+             owner's base total. The next-round team itself is kept. */
+          noPreDeadline++;
+          await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+            VALUES(?,'cafcc',?,?,0,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+            total=excluded.total,gw=excluded.gw,gw_points=0,
+            updated_at=excluded.updated_at`,
+            [seed.claimed_by,+seed.pts,round,now()]);
+          await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
+            VALUES(?,?,0,?) ON CONFLICT(round,name) DO UPDATE SET
+            pts=0,updated_at=excluded.updated_at`,
+            [round,seed.name,now()]);
+          corrected++;
+        }
+        continue;
+      }
       const consumed=await cafccConsumedChips(seed.claimed_by);
-      const snap=await cafccLockSnapshot(seed.claimed_by,round,window,fallback);
-      if(!snap)continue;
-      const squad=(snap.squad||[]).filter(id=>byId.has(id));
-      if(squad.length<11)continue; /* synthetic/incomplete: keep client pts */
       const ptsOf=id=>roundPts.get(id)||0;
       const xi=(snap.xi||[]).filter(id=>byId.has(id));
       const bench=(snap.bench||[]).filter(id=>byId.has(id));
@@ -1173,9 +1310,10 @@ async function recomputeCafccLeague(force,liveOverride){
       updated++;
     }
     cafccRecomputeAt=Date.now();cafccRecomputeKey=key;
-    if(updated)broadcast('people',{compId:'cafcc'});
-    return {updated,round,deadline:window?window.deadline:null,
-      locked:!!(window&&Date.now()>window.deadline&&Date.now()<window.end)};
+    if(updated||corrected)broadcast('people',{compId:'cafcc'});
+    return {updated,corrected,repairedLocks,noPreDeadline,round,
+      deadline:window?window.deadline:null,locked:afterDeadline,
+      nextRound:afterDeadline?round+1:round};
   })();
   if(!liveOverride)cafccRecomputing=run;
   try{return await run;}finally{if(!liveOverride)cafccRecomputing=null;}
@@ -1198,6 +1336,62 @@ async function adminStats(){
     unclaimedParticipants:Math.max(0,total-claimed),
     downloadsUpdatedAt:row.downloads_updated_at==null?null:+row.downloads_updated_at,
     updatedAt:now()};
+}
+/* Owner-only audit of deadline locks: names and timestamps only, never
+   emails or claim codes. Lets the owner see whose locked round has
+   pre-deadline proof, whose is a round-3 legacy lock, and whose
+   next-round chip is armed in the current (next-round) team. */
+async function cafccAdminAudit(){
+  const league=await recomputeCafccSafe(true);
+  let live=null,window=null,round=3;
+  try{live=await cafccLive.getLive();round=+live.currentRound||3;
+    window=cafccRoundWindow(live,round);}catch(e){}
+  const participants=[];
+  for(const seed of await dbAll(
+    'SELECT name,pts,claimed_by FROM seed_people ORDER BY pts DESC')){
+    if(!seed.claimed_by){
+      participants.push({name:seed.name,claimed:false,basePts:+seed.pts});
+      continue;
+    }
+    const uid=seed.claimed_by;
+    const lock=await dbGet(
+      'SELECT snapshot,locked_at FROM cafcc_locks WHERE user_id=? AND round=?',
+      [uid,round]);
+    const lockSnap=lock?cafccParseSnapshot(lock.snapshot):null;
+    const hist=await dbGet(`SELECT MIN(at) AS first_at,MAX(at) AS last_at,
+      COUNT(*) AS n FROM cafcc_history WHERE user_id=?`,[uid]);
+    const pre=window?await dbGet(`SELECT MAX(at) AS at FROM cafcc_history
+      WHERE user_id=? AND at<=?`,[uid,window.deadline]):null;
+    const stored=await dbGet(
+      "SELECT state,updated_at FROM states WHERE user_id=? AND comp_id='cafcc'",
+      [uid]);
+    const current=stored?cafccSnapshotFromState(stored.state):null;
+    const pts=await dbGet(
+      "SELECT total,gw,gw_points FROM points WHERE user_id=? AND comp_id='cafcc'",
+      [uid]);
+    const h2h=await dbGet(
+      'SELECT pts FROM h2h_scores WHERE round=? AND name=?',[round,seed.name]);
+    participants.push({name:seed.name,claimed:true,basePts:+seed.pts,
+      total:pts?+pts.total:null,gw:pts?pts.gw:null,
+      gwPoints:pts?+pts.gw_points:null,h2hPoints:h2h?+h2h.pts:null,
+      lockAt:lock?+lock.locked_at:null,
+      lockCaptain:lockSnap?lockSnap.captain:null,
+      lockTriple:lockSnap?!!(lockSnap.tripleGroups.active||
+        lockSnap.tripleKO.active):null,
+      historyCount:hist?+hist.n||0:0,
+      firstHistoryAt:hist&&hist.first_at!=null?+hist.first_at:null,
+      lastHistoryAt:hist&&hist.last_at!=null?+hist.last_at:null,
+      preDeadlineHistoryAt:pre&&pre.at!=null?+pre.at:null,
+      stateUpdatedAt:stored?+stored.updated_at:null,
+      currentCaptain:current?current.captain:null,
+      currentTriple:current?!!(current.tripleGroups.active||
+        current.tripleKO.active):null,
+      currentAddition:current?!!current.addition.active:null,
+      currentWildcard:current?!!current.wildcard.active:null});
+  }
+  return {ok:true,round,deadline:window?window.deadline:null,
+    nextRound:window&&Date.now()>window.deadline?round+1:round,
+    league,participants,updatedAt:now()};
 }
 /* SSE live updates */
 const listeners=new Set();
@@ -1261,7 +1455,9 @@ function publicSquadState(compId,raw){
     chips:{tc:{active:chipActive('tc')},bp:{active:chipActive('bp')},
       fh:{active:chipActive('fh')},wc:{active:chipActive('wc')}},
     cafcc:{tripleGroups:{active:cafActive('tripleGroups')},
-      tripleKO:{active:cafActive('tripleKO')}}};
+      tripleKO:{active:cafActive('tripleKO')},
+      wildcard:{active:cafActive('wildcard')},
+      addition:{active:cafActive('addition')}}};
 }
 function stateHasPicks(compId,raw){
   const s=publicSquadState(compId,raw);
@@ -1321,29 +1517,58 @@ async function participantSquad(compId,key){
   }else return null;
   const row=await dbGet('SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
     [userId,compId]);
-  const squad=row?publicSquadState(compId,row.state):null;
-  if(compId==='cafcc'&&squad){
-    /* Show the frozen deadline snapshot (captain/vice/triple as scored),
-       not later edits. Extra fields are ignored by the installed app. */
-    const lock=await dbGet(`SELECT round,snapshot FROM cafcc_locks
-      WHERE user_id=? ORDER BY round DESC LIMIT 1`,[userId]);
-    if(lock){
-      try{
-        const snap=JSON.parse(lock.snapshot);
-        const consumed=await cafccConsumedChips(userId);
-        const triple=cafccTripleForRound(snap,+lock.round,consumed);
-        squad.squad=snap.squad;squad.xi=snap.xi;squad.bench=snap.bench;
-        squad.captain=snap.captain;squad.vice=snap.vice;
-        squad.cafcc={tripleGroups:{active:triple==='tripleGroups'},
-          tripleKO:{active:triple==='tripleKO'}};
-        squad.captainMultiplier=triple?3:2;
-        squad.lockedRound=+lock.round;
-      }catch(e){}
+  let squad=row?publicSquadState(compId,row.state):null;
+  let reasonOverride=null;
+  if(compId==='cafcc'){
+    /* After a deadline, rivals see the frozen round as scored — never
+       the next-round team being prepared. With no provably
+       pre-deadline squad, show no squad instead of leaking next-round
+       edits. Before the deadline the current team is the round's. */
+    const showFrozen=async(snap,round)=>{
+      const consumed=await cafccConsumedChips(userId);
+      const triple=cafccTripleForRound(snap,round,consumed);
+      squad=squad||publicSquadState(compId,'{}');
+      squad.squad=snap.squad;squad.xi=snap.xi;squad.bench=snap.bench;
+      squad.captain=snap.captain;squad.vice=snap.vice;
+      squad.cafcc={tripleGroups:{active:triple==='tripleGroups'},
+        tripleKO:{active:triple==='tripleKO'},
+        wildcard:{active:!!snap.wildcard.active},
+        addition:{active:!!snap.addition.active}};
+      squad.captainMultiplier=triple?3:2;
+      squad.lockedRound=round;squad.scoringRound=round;
+      squad.nextRound=round+1;
+    };
+    try{
+      const live=await cafccLive.getLive();
+      const round=+live.currentRound||3;
+      const window=cafccRoundWindow(live,round);
+      if(window&&Date.now()>window.deadline){
+        const lock=await cafccLockSnapshot(userId,round,window,
+          row?cafccSnapshotFromState(row.state):null,
+          row?+row.updated_at:null);
+        if(lock.snap&&lock.snap.squad.length)await showFrozen(lock.snap,round);
+        else{squad=null;reasonOverride='no-locked-squad';}
+      }else{
+        /* Before this round's deadline the current team is next-round
+           preparation once a previous round has locked: rivals keep
+           seeing that locked round, not the edits. */
+        const latest=await dbGet(`SELECT round,snapshot FROM cafcc_locks
+          WHERE user_id=? ORDER BY round DESC LIMIT 1`,[userId]);
+        const snap=latest?cafccParseSnapshot(latest.snapshot):null;
+        if(snap&&snap.squad.length)await showFrozen(snap,+latest.round);
+      }
+    }catch(e){
+      const latest=await dbGet(`SELECT round,snapshot FROM cafcc_locks
+        WHERE user_id=? ORDER BY round DESC LIMIT 1`,[userId]).catch(()=>null);
+      const snap=latest?cafccParseSnapshot(latest.snapshot):null;
+      if(snap&&snap.squad.length)await showFrozen(snap,+latest.round);
+      else{squad=null;reasonOverride='no-locked-squad';}
     }
   }
   const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
   return {person,squad:has?squad:null,
-    reason:has?null:'no-squad',updatedAt:row?row.updated_at:null};
+    reason:has?null:(reasonOverride||'no-squad'),
+    updatedAt:row?row.updated_at:null};
 }
 /* deterministic random H2H draw: shuffled once (fixed seed), round-robin,
    GW3..GW19 for 18 participants, everyone plays everyone once. */
@@ -1448,6 +1673,15 @@ const server=http.createServer(async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
       return send(res,200,await adminStats());
     }
+    if(p==='/admin/cafcc/audit'&&req.method==='GET'){
+      if(!(await isAdminRequest(req))){
+        if(rateLimited('admin-cafcc-audit:'+req.socket.remoteAddress))
+          return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+        return send(res,403,{error:'التدقيق ده لصاحب الدوري بس'});
+      }
+      res.setHeader('Cache-Control','no-store');
+      return send(res,200,await cafccAdminAudit());
+    }
     /* Owner's manual Confederation stats for a round (defensive
        contributions etc.): stored in the DB and merged into
        /cafcc/live, so installed apps pick them up with no update. */
@@ -1491,7 +1725,8 @@ const server=http.createServer(async(req,res)=>{
         if(matchId)return send(res,200,
           await cafccLive.getMatch(matchId,url.searchParams.get('source')));
         const live=await cafccLive.getLive();
-        return send(res,200,mergeCafccManual(live,await cafccManualData()));
+        return send(res,200,cafccLiveForApp(
+          mergeCafccManual(live,await cafccManualData())));
       }catch(e){
         return send(res,502,{ok:false,error:'live stats unavailable: '+e.message});
       }
@@ -1689,7 +1924,9 @@ const server=http.createServer(async(req,res)=>{
       broadcast('state',{userId:user.id,compId});
       return send(res,200,{ok:true,
         repaired:!!(cafccInfo&&cafccInfo.changed),
-        locked:!!(cafccInfo&&cafccInfo.locked)});
+        locked:!!(cafccInfo&&cafccInfo.locked),
+        scoringRound:cafccInfo?cafccInfo.scoringRound:null,
+        nextRound:cafccInfo?cafccInfo.nextRound:null});
     }
     if(p==='/me/points'&&req.method==='POST'){
       const b=await readBody(req);
@@ -1699,14 +1936,21 @@ const server=http.createServer(async(req,res)=>{
         gwPoints=b.gwPoints==null?(b.gw_points==null?null:+b.gw_points):+b.gwPoints;
       if(!Number.isFinite(total))return send(res,400,{error:'النقط لازم رقم'});
       let effectiveTotal=total;
-      if(compId==='cafcc'&&(await claimForUser(user.id))){
-        const league=await recomputeCafccSafe(true);
-        if(league&&league.updated){
+      if(compId==='cafcc'){
+        const claim=await claimForUser(user.id);
+        if(claim){
+          /* Claimed participants are scored by the server from the
+             frozen pre-deadline snapshot. The app's local total mixes
+             the team being edited (next round after a deadline) with
+             the scoring round's player points, so it must never
+             overwrite the official total/H2H. */
+          const league=await recomputeCafccSafe(true);
           const row=await dbGet(
             "SELECT total FROM points WHERE user_id=? AND comp_id='cafcc'",
             [user.id]);
-          if(row){broadcast('people',{compId});
-            return send(res,200,{ok:true,total:+row.total,league});}
+          const serverTotal=row?+row.total:+claim.pts;
+          broadcast('people',{compId});
+          return send(res,200,{ok:true,total:serverTotal,league});
         }
       }
       if(compId==='cafcc'){
@@ -1768,4 +2012,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
