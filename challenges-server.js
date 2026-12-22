@@ -334,7 +334,7 @@ function createChallengeScorer(deps){
      round(snapshot points / team played). */
   async function scorePick(ch,e){
     const out={comp:e.comp,id:e.id,base:0,goals:0,assists:0,
-      subOn:false,crosses:null,eventMet:false,points:0,unresolved:false};
+      subOn:false,crosses:null,stats:{},eventMet:false,points:0,unresolved:false};
     const cc=compOf(e.comp),p=playerOf(cc,e.id);
     if(!cc||!p){out.unresolved=true;return out;}
     const{start,end}=challengeWindow(ch);
@@ -349,7 +349,8 @@ function createChallengeScorer(deps){
         const row=(scored.players||{})[p.id];
         if(row){out.base=row.points;out.goals=row.goals||0;
           out.assists=row.assists||0;out.subOn=!!row.subOn;
-          out.crosses=row.crosses==null?null:row.crosses;}
+          out.crosses=row.crosses==null?null:row.crosses;
+          out.stats=row;}
         if(scored.unresolved)out.unresolved=true;
         if(ch.event==='crosses3'&&out.crosses==null)
           out.crosses=await crossesFor(ch,cc,p);
@@ -358,7 +359,8 @@ function createChallengeScorer(deps){
         const st=stats.get(String(p.id));
         if(st){out.base=st.base||0;out.goals=st.goals||0;
           out.assists=st.assists||0;out.subOn=!!st.subOn;
-          out.crosses=st.crosses==null?null:st.crosses;}
+          out.crosses=st.crosses==null?null:st.crosses;
+          out.stats=st.stats||st;}
         if(ch.event==='crosses3'&&out.crosses==null)
           out.crosses=await crossesFor(ch,cc,p);
       }else if(cc.id==='epl'){
@@ -464,7 +466,7 @@ function createChallengeScorer(deps){
         if(ch.event==='crosses3')out.crosses=await crossesFor(ch,cc,p);
       }
     }catch(err){out.unresolved=true;}
-    const g=out.goals,a=out.assists;
+    const g=out.goals,a=out.assists,st=out.stats||{};
     switch(ch.event){
       case 'subGoal':out.eventMet=!!out.subOn&&(g>0||a>0);break;
       case 'crosses3':out.eventMet=crossesEnabled()
@@ -474,6 +476,23 @@ function createChallengeScorer(deps){
       case 'goalAssist':out.eventMet=g>=1&&a>=1;break;
       case 'contrib3':out.eventMet=g+a>=3;break;
       case 'defGoal':out.eventMet=p.pos===2&&g>=1;break;
+      case 'csSaves5':out.eventMet=!!st.cleanSheet&&(st.saves||0)>=5;break;
+      case 'cs90':out.eventMet=!!st.cleanSheet
+        &&(st.minutes||out.stats.minutes||0)>=90;break;
+      case 'topRating':out.eventMet=st.ratingRank===1;break;
+      case 'topRatingContrib':out.eventMet=st.ratingRank===1
+        &&(g>0||a>0);break;
+      case 'recoveries6':out.eventMet=(st.recoveries||0)>=6;break;
+      case 'keyPasses5':out.eventMet=st.keyPasses!=null
+        &&st.keyPasses>=5;break;
+      case 'dribbles3':out.eventMet=(st.dribbles||0)>=3;break;
+      case 'duels6':out.eventMet=(st.duelsWon||0)>=6;break;
+      case 'shots5':out.eventMet=(st.shots||0)>=5;break;
+      case 'penSave':out.eventMet=(st.penSave||0)>=1;break;
+      case 'pass90':out.eventMet=!!st.pass90
+        &&(st.minutes||out.stats.minutes||0)>=60;break;
+      case 'headerGoal':out.eventMet=(st.headerGoals||0)>=1;break;
+      case 'outsideGoal':out.eventMet=(st.outsideGoals||0)>=1;break;
       default:out.eventMet=false;out.unsupportedEvent=true;break;
     }
     out.points=out.eventMet?out.base*(ch.mult||2):out.base;

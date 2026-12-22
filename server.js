@@ -30,6 +30,21 @@ const {createChallengeScorer,CHALLENGE_RESET_BEFORE,challengeWeekVoid,
 let challengeNowOverride=null;
 const challengeNowMs=()=>challengeNowOverride==null
   ?Date.now():challengeNowOverride;
+/* Per-section challenges (owner clarification 2026-12-22): every
+   section has its own challenge picks/points/standings, picks may
+   come from ANY section, and the same challenge subscribers appear
+   in every section's global ranking. Confederation challenge
+   standings stay private to the claimed 18. The legacy unified
+   compId 'challenges' is kept for Android 4.0, whose embedded UI
+   requests one standings endpoint in every section; its picks are
+   migrated into every section once, then sections diverge freely. */
+const CHALLENGE_SECTIONS=['epl','laliga','seriea','bundesliga','ligue1','cafcl','cafcc'];
+const challengeSectionOf=compId=>{
+  const m=/^challenges:([a-z0-9]+)$/.exec(String(compId||''));
+  return m&&CHALLENGE_SECTIONS.includes(m[1])?m[1]:null;
+};
+const isChallengeCompId=compId=>compId==='challenges'||!!challengeSectionOf(compId);
+const challengeCompIdForSection=section=>'challenges:'+section;
 /* Confederation points rules for every league (league-scoring.js):
    points only, activation at each league's first round after
    2026-12-22, Confederation itself untouched. Server recomputes
@@ -95,7 +110,23 @@ CREATE TABLE IF NOT EXISTS league_round_scores(
   points REAL NOT NULL, updated_at INTEGER NOT NULL,
   PRIMARY KEY(user_id,comp_id,round));
 CREATE TABLE IF NOT EXISTS app_meta(
-  key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);`;
+  key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS private_leagues(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, comp_id TEXT NOT NULL,
+  name TEXT NOT NULL, code TEXT UNIQUE NOT NULL,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS private_league_members(
+  league_id INTEGER NOT NULL REFERENCES private_leagues(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  joined_at INTEGER NOT NULL, PRIMARY KEY(league_id,user_id));
+CREATE TABLE IF NOT EXISTS transfer_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+  comp_id TEXT NOT NULL, player_id TEXT NOT NULL, dir TEXT NOT NULL,
+  round_key TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS transfer_events_comp_round
+  ON transfer_events(comp_id,round_key);
+`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
 CREATE TABLE IF NOT EXISTS users(
@@ -145,7 +176,23 @@ CREATE TABLE IF NOT EXISTS league_round_scores(
   points REAL NOT NULL, updated_at DOUBLE PRECISION NOT NULL,
   PRIMARY KEY(user_id,comp_id,round));
 CREATE TABLE IF NOT EXISTS app_meta(
-  key TEXT PRIMARY KEY, value TEXT, updated_at DOUBLE PRECISION);`;
+  key TEXT PRIMARY KEY, value TEXT, updated_at DOUBLE PRECISION);
+CREATE TABLE IF NOT EXISTS private_leagues(
+  id SERIAL PRIMARY KEY, comp_id TEXT NOT NULL,
+  name TEXT NOT NULL, code TEXT UNIQUE NOT NULL,
+  owner_id INTEGER NOT NULL REFERENCES users(id),
+  created_at DOUBLE PRECISION NOT NULL);
+CREATE TABLE IF NOT EXISTS private_league_members(
+  league_id INTEGER NOT NULL REFERENCES private_leagues(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  joined_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(league_id,user_id));
+CREATE TABLE IF NOT EXISTS transfer_events(
+  id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL,
+  comp_id TEXT NOT NULL, player_id TEXT NOT NULL, dir TEXT NOT NULL,
+  round_key TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL);
+CREATE INDEX IF NOT EXISTS transfer_events_comp_round
+  ON transfer_events(comp_id,round_key);
+`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد Rm',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
@@ -344,6 +391,42 @@ async function initDb(){
     }
     await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO NOTHING`,[resetKey,'done',Date.now()]);
+  }
+  /* Per-section challenges migration (once only, marker-guarded):
+     existing unified Cross King picks are copied into EVERY section
+     (picks may be from any league, so grouping by pick league would
+     strand partial teams; duplicating loses nothing and sections
+     then diverge independently). Legacy rows stay untouched for
+     Android 4.0. Existing per-section rows are never overwritten. */
+  const chalSectionKey='challenge_per_section_2026-12-22';
+  if(!await dbGet('SELECT value FROM app_meta WHERE key=?',[chalSectionKey])){
+    for(const r of await dbAll(
+        "SELECT user_id,state,updated_at FROM states WHERE comp_id='challenges'")){
+      let store=null;try{store=JSON.parse(r.state);}catch(e){}
+      store=sanitizeChallengeStore(store||{});
+      for(const section of CHALLENGE_SECTIONS)
+        await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
+          VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id) DO NOTHING`,
+          [r.user_id,challengeCompIdForSection(section),
+           JSON.stringify({...store,section}),r.updated_at]);
+    }
+    for(const r of await dbAll(
+        "SELECT * FROM points WHERE comp_id='challenges'"))
+      for(const section of CHALLENGE_SECTIONS)
+        await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+          VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id) DO NOTHING`,
+          [r.user_id,challengeCompIdForSection(section),r.total,r.gw,
+           r.gw_points,r.updated_at]);
+    for(const r of await dbAll(
+        'SELECT * FROM challenge_scores WHERE week>=?',[CHALLENGE_RESET_BEFORE])){
+      if(String(r.week).includes(':'))continue;
+      for(const section of CHALLENGE_SECTIONS)
+        await dbRun(`INSERT INTO challenge_scores(user_id,week,points,detail,updated_at)
+          VALUES(?,?,?,?,?) ON CONFLICT(user_id,week) DO NOTHING`,
+          [r.user_id,section+':'+r.week,r.points,r.detail,r.updated_at]);
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[chalSectionKey,'done',Date.now()]);
   }
   /* Owner correction 2026-12-22 (once only, marker-guarded): سند
      الرابطي never activated his group triple, yet it was counted in
@@ -1680,7 +1763,7 @@ async function cafccChallengeStats(){
     out.set(best.id,{base:st?cafccMatchPoints(best.pos,st):0,
       goals:st?st.goals||0:0,assists:st?st.assists||0:0,
       subOn:!!(st&&st.subOn),
-      crosses:st&&st.crosses!=null?st.crosses:null});
+      crosses:st&&st.crosses!=null?st.crosses:null,stats:st||{}});
   }
   return out;
 }
@@ -1763,26 +1846,29 @@ async function recomputeLeagueSafe(compId,force){
   catch(e){console.error('league recompute failed',compId,e);
     return {updated:0,error:e.message};}
 }
-let challengesRecomputeAt=0,challengesRecomputing=null;
-async function recomputeChallengeUser(userId){
+let challengesRecomputeAt={},challengesRecomputing={};
+async function recomputeChallengeUser(userId,compId='challenges'){
+  const section=challengeSectionOf(compId);
   const row=await dbGet(
-    "SELECT state FROM states WHERE user_id=? AND comp_id='challenges'",
-    [userId]);
+    'SELECT state FROM states WHERE user_id=? AND comp_id=?',
+    [userId,compId]);
   if(!row)return null;
   let store=null;try{store=JSON.parse(row.state);}catch(e){}
   if(!store||typeof store!=='object')return null;
   store=sanitizeChallengeStore(store);
   const serverScores={};
   for(const r of await dbAll(
-      'SELECT week,points FROM challenge_scores WHERE user_id=?',[userId]))
-    serverScores[r.week]=+r.points;
+      'SELECT week,points FROM challenge_scores WHERE user_id=?',[userId])){
+    const wk=String(r.week);
+    if(section){
+      if(wk.startsWith(section+':'))serverScores[wk.slice(section.length+1)]=+r.points;
+    }else if(!wk.includes(':'))serverScores[wk]=+r.points;
+  }
   const out=await challengeScorer.cumulative(store,serverScores);
   const existing=await dbGet(
-    "SELECT total FROM points WHERE user_id=? AND comp_id='challenges'",
-    [userId]);
+    'SELECT total FROM points WHERE user_id=? AND comp_id=?',
+    [userId,compId]);
   if(out.unresolved&&existing){
-    /* A dead source must not lower an official total we already
-       published; keep the last good standings row. */
     return {...out,total:+existing.total,keptLastGood:true};
   }
   if(out.detail&&!out.detail.unresolved)
@@ -1790,36 +1876,36 @@ async function recomputeChallengeUser(userId){
       VALUES(?,?,?,?,?) ON CONFLICT(user_id,week) DO UPDATE SET
       points=excluded.points,detail=excluded.detail,
       updated_at=excluded.updated_at`,
-      [userId,out.detail.week,out.detail.total,
+      [userId,(section?section+':':'')+out.detail.week,out.detail.total,
        JSON.stringify(out.detail),now()]);
   const gw=challengeScorer.currentChallenge().idx+1;
   await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
-    VALUES(?,'challenges',?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+    VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
     total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
     updated_at=excluded.updated_at`,
-    [userId,out.total,gw,out.weekPoints,now()]);
+    [userId,compId,out.total,gw,out.weekPoints,now()]);
   return out;
 }
-async function recomputeChallenges(force){
-  if(challengesRecomputing)return challengesRecomputing;
-  if(!force&&Date.now()-challengesRecomputeAt<45000)
+async function recomputeChallenges(force,compId='challenges'){
+  if(challengesRecomputing[compId])return challengesRecomputing[compId];
+  if(!force&&Date.now()-(challengesRecomputeAt[compId]||0)<45000)
     return {updated:0,skipped:'cached'};
-  challengesRecomputeAt=Date.now();
-  challengesRecomputing=(async()=>{
+  challengesRecomputeAt[compId]=Date.now();
+  challengesRecomputing[compId]=(async()=>{
     let updated=0;
     for(const r of await dbAll(
-        "SELECT user_id FROM states WHERE comp_id='challenges'")){
-      try{if(await recomputeChallengeUser(r.user_id))updated++;}
-      catch(e){console.error('challenge recompute failed',r.user_id,e);}
+        'SELECT user_id FROM states WHERE comp_id=?',[compId])){
+      try{if(await recomputeChallengeUser(r.user_id,compId))updated++;}
+      catch(e){console.error('challenge recompute failed',compId,r.user_id,e);}
     }
     return {updated};
   })();
-  try{return await challengesRecomputing;}
-  finally{challengesRecomputing=null;}
+  try{return await challengesRecomputing[compId];}
+  finally{challengesRecomputing[compId]=null;}
 }
-async function recomputeChallengesSafe(force){
-  try{return await recomputeChallenges(force);}
-  catch(e){console.error('challenges recompute failed',e);
+async function recomputeChallengesSafe(force,compId='challenges'){
+  try{return await recomputeChallenges(force,compId);}
+  catch(e){console.error('challenges recompute failed',compId,e);
     return {updated:0,error:e.message};}
 }
 
@@ -1832,7 +1918,7 @@ function publicSquadState(compId,raw){
   let s=null;try{s=typeof raw==='string'?JSON.parse(raw):raw;}catch(e){}
   if(!s||typeof s!=='object')return null;
   const ids=(a,max)=>Array.isArray(a)?a.filter(x=>typeof x==='string'&&x.length<=80).slice(0,max):[];
-  if(compId==='challenges'){
+  if(isChallengeCompId(compId)){
     s=sanitizeChallengeStore(s);
     const picks=Array.isArray(s.picks)?s.picks
       .filter(e=>e&&typeof e.comp==='string'&&typeof e.id==='string')
@@ -1841,7 +1927,8 @@ function publicSquadState(compId,raw){
     if(s.history&&typeof s.history==='object')
       for(const [k,v] of Object.entries(s.history).slice(0,60))
         if(Number.isFinite(+v))history[String(k).slice(0,20)]=+v;
-    return {week:String(s.week||'').slice(0,20),picks,history};
+    return {week:String(s.week||'').slice(0,20),picks,history,
+      section:challengeSectionOf(compId)};
   }
   const chipActive=k=>!!(s.chips&&s.chips[k]&&s.chips[k].active);
   const cafActive=k=>!!(s.cafcc&&s.cafcc[k]&&s.cafcc[k].active);
@@ -1858,7 +1945,7 @@ function publicSquadState(compId,raw){
 function stateHasPicks(compId,raw){
   const s=publicSquadState(compId,raw);
   if(!s)return false;
-  return compId==='challenges'?s.picks.length>0:s.squad.length>0;
+  return isChallengeCompId(compId)?s.picks.length>0:s.squad.length>0;
 }
 /* Owner's rule (2026-12-22): points do not open or show until the
    new round actually starts. Between rounds a league's standings
@@ -1873,7 +1960,7 @@ function leaguePhase(compId){
 }
 async function leaguePeople(compId){
   if(compId==='cafcc')await recomputeCafccSafe(false);
-  if(compId==='challenges')await recomputeChallengesSafe(false);
+  if(isChallengeCompId(compId))await recomputeChallengesSafe(false,compId);
   if(leagueScorer&&leagueScorer.ACTIVATION[compId])
     await recomputeLeagueSafe(compId,false);
   const users=await dbAll(`SELECT u.id,u.name,u.avatar,u.email,
@@ -1884,10 +1971,23 @@ async function leaguePeople(compId){
   for(const r of await dbAll('SELECT user_id,state FROM states WHERE comp_id=?',[compId])){
     squadOf.set(r.user_id,stateHasPicks(compId,r.state));
     const pub=publicSquadState(compId,r.state);
-    squadSizeOf.set(r.user_id,pub?(compId==='challenges'?pub.picks.length:pub.squad.length):0);
+    squadSizeOf.set(r.user_id,pub?(isChallengeCompId(compId)?pub.picks.length:pub.squad.length):0);
   }
   const people=[];const used=new Set();
-  if(compId==='cafcc'){
+  if(compId==='challenges:cafcc'){
+    /* Confederation challenges: the private 18 only. Points are the
+       section's challenge points, never the league base total. */
+    for(const seed of await dbAll('SELECT * FROM seed_people')){
+      const u=seed.claimed_by?byId.get(seed.claimed_by):null;
+      if(u)used.add(u.id);
+      people.push({key:'seed:'+seed.name,name:seed.name,
+        avatar:u?u.avatar||'':'',pts:u?+u.total||0:0,
+        gw:u?u.gw:null,gwPoints:u?u.gw_points:null,
+        registered:!!u,claimed:!!u,
+        hasSquad:!!(u&&squadOf.get(u.id)),
+        squadSize:u?(squadSizeOf.get(u.id)||0):0});
+    }
+  }else if(compId==='cafcc'){
     for(const seed of await dbAll('SELECT * FROM seed_people')){
       const u=seed.claimed_by?byId.get(seed.claimed_by):null;
       if(u)used.add(u.id);
@@ -1901,9 +2001,24 @@ async function leaguePeople(compId){
     }
   }
   const win=leaguePhase(compId);
-  const between=!!(win&&win.phase!=='live'&&compId!=='challenges');
+  const between=!!(win&&win.phase!=='live'&&!isChallengeCompId(compId));
+  let subscriberIds=null;
+  if(isChallengeCompId(compId)&&compId!=='challenges:cafcc'){
+    /* Same challenge subscribers in every section: anyone who has
+       entered the challenges anywhere appears in each section's
+       global ranking, with that section's own points. */
+    subscriberIds=new Set();
+    for(const r of await dbAll(`SELECT DISTINCT user_id FROM states
+        WHERE comp_id='challenges' OR comp_id LIKE 'challenges:%'`))
+      subscriberIds.add(r.user_id);
+    for(const r of await dbAll(`SELECT DISTINCT user_id FROM points
+        WHERE comp_id='challenges' OR comp_id LIKE 'challenges:%'`))
+      subscriberIds.add(r.user_id);
+  }
   for(const u of users){
     if(used.has(u.id))continue;
+    if(subscriberIds&&!subscriberIds.has(u.id))continue;
+    if(compId==='challenges:cafcc')continue;
     /* Confederation is private to its 18 participants: a registered
        account that never claimed a seed row never appears there. */
     if(compId==='cafcc')continue;
@@ -2056,14 +2171,14 @@ async function participantSquad(compId,key){
       else{squad=null;reasonOverride='no-locked-squad';}
     }
   }
-  if(compId==='challenges'&&squad){
+  if(isChallengeCompId(compId)&&squad){
     /* Android renders the participant cards locally (unmultiplied for
        non-Confederation picks); the totals it reads from here are
        server-recomputed. History is corrected so a finished week's
        total is right, and challengeDetail carries per-pick server
        points for clients that can render them. */
     try{
-      const out=await recomputeChallengeUser(userId);
+      const out=await recomputeChallengeUser(userId,compId);
       if(out){squad.history=out.history;squad.challengeDetail=out.detail;
         person.pts=out.total;person.gwPoints=out.weekPoints;}
     }catch(e){console.error('challenge participant recompute failed',e);}
@@ -2085,7 +2200,7 @@ async function participantSquad(compId,key){
       person.pts=person.gwPoints;
     }catch(e){console.error('league participant scoring failed',e);}
   }
-  const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
+  const has=squad&&(isChallengeCompId(compId)?squad.picks.length>0:squad.squad.length>0);
   return {person,squad:has?squad:null,
     reason:has?null:(reasonOverride||'no-squad'),
     updatedAt:row?row.updated_at:null};
@@ -2137,6 +2252,196 @@ async function h2hData(){
   }
   return {startRound:3,participants,rounds,scores,
     table:Object.values(st).sort((x,y)=>y.h2hPts-x.h2hPts||y.ptsFor-x.ptsFor)};
+}
+
+/* ---------- bundled 4.1: insights, private leagues, alerts ----------
+   Ownership/captain % and transfers in/out are computed from real
+   stored squads and recorded squad diffs only — counting starts
+   when this publishes, nothing is backfilled or estimated. Dream
+   team is the best legal XI by server round points. Fixture
+   difficulty comes from the catalog table (EPL official difficulty
+   when present, opponent rank otherwise). Private leagues are
+   invite-code leagues per section, separate from the global
+   ranking. Alerts carry deadline + squad availability news. */
+const ALL_COMPS=['epl','laliga','seriea','bundesliga','ligue1','cafcl','cafcc'];
+const catalogComp=id=>(challengeCatalog.competitions||[])
+  .find(c=>c.id===id)||null;
+function roundKeyFor(compId){
+  const win=leaguePhase(compId);
+  if(win)return compId+':'+(win.phase==='live'?win.round:'next-'+(win.nextStart||''));
+  return compId+':current';
+}
+async function recordTransferDiff(userId,compId,prevState,nextState){
+  try{
+    if(!ALL_COMPS.includes(compId))return;
+    const prev=publicSquadState(compId,prevState||'{}');
+    const next=publicSquadState(compId,nextState||{});
+    if(!prev||!next)return;
+    /* First complete squad is team creation, not transfers. */
+    if((prev.squad||[]).length<15||(next.squad||[]).length<15)return;
+    const prevSet=new Set(prev.squad),nextSet=new Set(next.squad);
+    const rk=roundKeyFor(compId),at=now();
+    for(const id of next.squad)if(!prevSet.has(id))
+      await dbRun(`INSERT INTO transfer_events
+        (user_id,comp_id,player_id,dir,round_key,created_at)
+        VALUES(?,?,?,?,?,?)`,[userId,compId,id,'in',rk,at]);
+    for(const id of prev.squad)if(!nextSet.has(id))
+      await dbRun(`INSERT INTO transfer_events
+        (user_id,comp_id,player_id,dir,round_key,created_at)
+        VALUES(?,?,?,?,?,?)`,[userId,compId,id,'out',rk,at]);
+  }catch(e){console.error('transfer diff failed',e);}
+}
+function fixtureDifficulty(cc,oppId,fixture){
+  if(cc.id==='epl'&&fixture){
+    const d=String(fixture.home)===String(oppId)
+      ?fixture.adiff:fixture.hdiff;
+    if(d)return +d;
+  }
+  const team=(cc.teams||[]).find(t=>String(t.id)===String(oppId));
+  const rank=team&&team.rank?+team.rank:99;
+  const ratio=rank/Math.max(1,(cc.teams||[]).length);
+  if(ratio<=0.15)return 5;if(ratio<=0.35)return 4;
+  if(ratio<=0.65)return 3;if(ratio<=0.85)return 2;return 1;
+}
+async function roundPlayerPoints(compId){
+  /* {playerId:points} for the live round, {} between rounds. */
+  if(compId==='cafcc'){
+    const stats=await cafccChallengeStats().catch(()=>new Map());
+    const out={};
+    for(const [id,st] of stats)out[id]=st.base||0;
+    return out;
+  }
+  if(!leagueScorer||!leagueScorer.ACTIVATION[compId])return {};
+  const cur=await leagueScorer.currentScoring(compId)
+    .catch(()=>null);
+  if(!cur||cur.phase!=='live')return {};
+  const out={};
+  for(const [id,row] of Object.entries(cur.players||{}))
+    out[id]=row.points||0;
+  return out;
+}
+function dreamTeamOf(cc,pointsById){
+  const byPos={1:[],2:[],3:[],4:[]};
+  for(const p of cc.players||[]){
+    const pts=pointsById[p.id];
+    if(pts==null)continue;
+    if(byPos[p.pos])byPos[p.pos].push({id:p.id,pos:p.pos,pts});
+  }
+  for(const pos of [1,2,3,4])
+    byPos[pos].sort((a,b)=>b.pts-a.pts);
+  if(!byPos[1].length)return {players:[],total:0,formation:null};
+  /* Best legal formation: 1 GK, 3-5 DEF, 2-5 MID, 1-3 FWD. */
+  let best=null;
+  for(let d=3;d<=5;d++)for(let m=2;m<=5;m++){
+    const f=10-d-m;
+    if(f<1||f>3)continue;
+    if(byPos[2].length<d||byPos[3].length<m||byPos[4].length<f)
+      continue;
+    const picks=[byPos[1][0],...byPos[2].slice(0,d),
+      ...byPos[3].slice(0,m),...byPos[4].slice(0,f)];
+    const total=picks.reduce((a,x)=>a+x.pts,0);
+    if(!best||total>best.total)
+      best={players:picks,total,formation:'1-'+d+'-'+m+'-'+f};
+  }
+  return best||{players:[],total:0,formation:null};
+}
+async function insightsFor(compId,meUserId){
+  const cc=catalogComp(compId);
+  if(!cc)return null;
+  const states=await dbAll(
+    'SELECT user_id,state FROM states WHERE comp_id=?',[compId]);
+  let teams=0;const owned=new Map(),captained=new Map();
+  let mySquad=[];
+  for(const r of states){
+    const pub=publicSquadState(compId,r.state);
+    if(!pub||(pub.squad||[]).length<15)continue;
+    teams++;
+    if(r.user_id===meUserId)mySquad=pub.squad;
+    for(const id of pub.squad)
+      owned.set(id,(owned.get(id)||0)+1);
+    if(pub.captain)
+      captained.set(pub.captain,(captained.get(pub.captain)||0)+1);
+  }
+  const rk=roundKeyFor(compId);
+  const tin=new Map(),tout=new Map();
+  for(const r of await dbAll(`SELECT player_id,dir,COUNT(*) AS n
+      FROM transfer_events WHERE comp_id=? AND round_key=?
+      GROUP BY player_id,dir`,[compId,rk])){
+    (r.dir==='in'?tin:tout).set(r.player_id,+r.n||0);
+  }
+  const pct=n=>teams?Math.round(n/teams*1000)/10:0;
+  const players={};
+  const ids=new Set([...owned.keys(),...captained.keys(),
+    ...tin.keys(),...tout.keys()]);
+  for(const id of ids)players[id]={
+    ownedPct:pct(owned.get(id)||0),
+    captainPct:pct(captained.get(id)||0),
+    transfersIn:tin.get(id)||0,transfersOut:tout.get(id)||0};
+  const topOf=map=>[...map.entries()]
+    .sort((a,b)=>b[1]-a[1]).slice(0,5)
+    .map(([id,n])=>({id,count:n}));
+  const pointsById=await roundPlayerPoints(compId);
+  const win=leaguePhase(compId);
+  const nowMs=Date.now();
+  const upcoming=(cc.fixtures||[])
+    .filter(f=>new Date(f.date).getTime()>nowMs-3*3600e3)
+    .sort((a,b)=>new Date(a.date)-new Date(b.date)).slice(0,30)
+    .map(f=>({id:String(f.id),date:f.date,round:f.round||null,
+      home:String(f.home),away:String(f.away),
+      homeDifficulty:fixtureDifficulty(cc,f.away,f),
+      awayDifficulty:fixtureDifficulty(cc,f.home,f)}));
+  /* Availability alerts for my squad from catalog status/news
+     (real source fields; absent fields simply produce no alert). */
+  const alerts=[];
+  const byId=new Map((cc.players||[]).map(p=>[String(p.id),p]));
+  for(const id of mySquad){
+    const p=byId.get(String(id));
+    if(!p)continue;
+    const status=String(p.status||'a');
+    if(status!=='a'||p.news)
+      alerts.push({playerId:id,name:p.name,status,
+        news:p.news||''});
+  }
+  let deadline=null;
+  if(compId==='cafcc'){
+    try{
+      const live=await cafccLive.getLive();
+      const w=cafccRoundWindow(live,+live.currentRound||3);
+      if(w&&w.deadline>nowMs)deadline=w.deadline;
+    }catch(e){}
+  }else if(win&&win.nextStart)deadline=+win.nextStart-90*60000;
+  return {comp:compId,teams,roundKey:rk,
+    phase:win?win.phase:null,round:win?win.round:null,
+    nextStart:win?win.nextStart:null,deadline,
+    players,mostIn:topOf(tin),mostOut:topOf(tout),
+    dreamTeam:dreamTeamOf(cc,pointsById),
+    fixtures:upcoming,alerts,updatedAt:now()};
+}
+async function privateLeaguesFor(compId,meUserId){
+  const rows=await dbAll(`SELECT l.id,l.name,l.code,l.owner_id
+    FROM private_leagues l
+    JOIN private_league_members m ON m.league_id=l.id
+    WHERE l.comp_id=? AND m.user_id=? ORDER BY l.id`,
+    [compId,meUserId]);
+  const people=await leaguePeople(compId);
+  const byKey=new Map(people.map(p=>[p.key,p]));
+  const out=[];
+  for(const lg of rows){
+    const members=await dbAll(`SELECT u.id,u.name,u.avatar
+      FROM private_league_members m JOIN users u ON u.id=m.user_id
+      WHERE m.league_id=?`,[lg.id]);
+    const standings=members.map(u=>{
+      const p=byKey.get('user:'+u.id);
+      return {key:'user:'+u.id,
+        name:participantName(u.name)||u.name,avatar:u.avatar||'',
+        pts:p?p.pts:0,gwPoints:p?p.gwPoints:null,
+        overallPts:p&&p.overallPts!=null?p.overallPts:null,
+        me:u.id===meUserId};
+    }).sort((a,b)=>b.pts-a.pts);
+    out.push({id:lg.id,name:lg.name,code:lg.code,
+      owner:lg.owner_id===meUserId,standings});
+  }
+  return out;
 }
 
 /* ---------- HTTP ---------- */
@@ -2479,7 +2784,7 @@ const server=http.createServer(async(req,res)=>{
       const compId=decodeURIComponent(sm[1]).slice(0,40);
       let updatedAt=+b.updatedAt||now();
       let stateToStore=b.state??{},cafccInfo=null;
-      if(compId==='challenges'){
+      if(isChallengeCompId(compId)){
         /* The ONLY route that writes challenge picks. The deadline
            lock is enforced here against the stored picks, so an old
            client (Android 3.7/3.9 embedded UI, stale device, forged
@@ -2495,9 +2800,17 @@ const server=http.createServer(async(req,res)=>{
            the authoritative picks either way. */
         const serverNow=challengeNowMs();
         const clientUpdatedAt=+b.updatedAt||serverNow;
+        const chalSection=challengeSectionOf(compId);
+        if(chalSection==='cafcc'&&!await claimForUser(user.id)){
+          return send(res,200,{ok:false,applied:false,locked:false,
+            reason:'cafcc-private',section:chalSection,
+            state:{week:'',picks:[],history:{},section:chalSection},
+            updatedAt:serverNow,
+            error:'تحديات الكونفدرالية للمشاركين الـ18 بس'});
+        }
         const cur=await dbGet(
           'SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
-          [user.id,'challenges']);
+          [user.id,compId]);
         let stored=null;
         if(cur){try{stored=JSON.parse(cur.state);}catch(e){}}
         if(cur&&clientUpdatedAt<cur.updated_at
@@ -2507,7 +2820,7 @@ const server=http.createServer(async(req,res)=>{
              poisoned and does not block saves forever. */
           return send(res,200,{ok:false,applied:false,stale:true,
             locked:false,reason:'stale-sync',
-            state:sanitizeChallengeStore(stored||{}),
+            state:sanitizeChallengeStore(stored||{}),section:chalSection,
             updatedAt:cur.updated_at});
         }
         const guard=guardChallengeStore(stored,
@@ -2520,16 +2833,43 @@ const server=http.createServer(async(req,res)=>{
             cur?Math.min(cur.updated_at+1,serverNow+60001):0)
           :Math.max(serverNow,
             cur?Math.min(cur.updated_at,serverNow+60000):0);
+        const storeToSave=chalSection?{...guard.store,section:chalSection}:guard.store;
         await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
-          VALUES(?,'challenges',?,?) ON CONFLICT(user_id,comp_id)
+          VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id)
           DO UPDATE SET state=excluded.state,
           updated_at=excluded.updated_at`,
-          [user.id,JSON.stringify(guard.store),effectiveUpdatedAt]);
-        await recomputeChallengesSafe(true);
+          [user.id,compId,JSON.stringify(storeToSave),effectiveUpdatedAt]);
+        await recomputeChallengesSafe(true,compId);
+        if(!chalSection&&guard.applied){
+          /* Android 4.0 writes the legacy unified store. Mirror it
+             into sections that have not diverged from the previous
+             legacy store, so Android picks show in every section;
+             a section edited independently on iPhone/web is never
+             overwritten by a stale unified sync. */
+          const canon=st=>JSON.stringify(sanitizeChallengeStore(st||{}));
+          const oldCanon=stored?canon(stored):null;
+          for(const section of CHALLENGE_SECTIONS){
+            const secComp=challengeCompIdForSection(section);
+            const secRow=await dbGet(
+              'SELECT state FROM states WHERE user_id=? AND comp_id=?',
+              [user.id,secComp]);
+            let secStore=null;
+            if(secRow){try{secStore=JSON.parse(secRow.state);}catch(e){}}
+            if(secRow&&canon(secStore)!==oldCanon)continue;
+            if(section==='cafcc'&&!await claimForUser(user.id))continue;
+            await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
+              VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id)
+              DO UPDATE SET state=excluded.state,
+              updated_at=excluded.updated_at`,
+              [user.id,secComp,
+               JSON.stringify({...guard.store,section}),effectiveUpdatedAt]);
+            await recomputeChallengesSafe(true,secComp);
+          }
+        }
         if(guard.applied)broadcast('state',{userId:user.id,compId});
         return send(res,200,{ok:guard.applied,applied:guard.applied,
           locked:guard.locked,reason:guard.reason,week:guard.week,
-          deadline:guard.deadline,state:guard.store,
+          deadline:guard.deadline,state:storeToSave,section:chalSection,
           updatedAt:effectiveUpdatedAt,
           ...(guard.applied?{}:{error:'ديدلاين التحديات قفل، مفيش تبديل لاعبين'})});
       }
@@ -2539,15 +2879,17 @@ const server=http.createServer(async(req,res)=>{
             updatedAt=Math.max(updatedAt,now());}
         }catch(e){console.error('cafcc state record failed',e);}
       }
-      const cur=await dbGet('SELECT updated_at FROM states WHERE user_id=? AND comp_id=?',
+      const cur=await dbGet('SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
         [user.id,compId]);
       if(!cur||updatedAt>=cur.updated_at){
+        await recordTransferDiff(user.id,compId,
+          cur?cur.state:null,stateToStore);
         await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at) VALUES(?,?,?,?)
           ON CONFLICT(user_id,comp_id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at`,
           [user.id,compId,JSON.stringify(stateToStore),updatedAt]);
       }
       if(compId==='cafcc')await recomputeCafccSafe(true);
-      if(compId==='challenges')await recomputeChallengesSafe(true);
+      if(isChallengeCompId(compId))await recomputeChallengesSafe(true,compId);
       if(leagueScorer&&leagueScorer.isActive(compId))
         await recomputeLeagueSafe(compId,true);
       broadcast('state',{userId:user.id,compId});
@@ -2565,21 +2907,21 @@ const server=http.createServer(async(req,res)=>{
         gwPoints=b.gwPoints==null?(b.gw_points==null?null:+b.gw_points):+b.gwPoints;
       if(!Number.isFinite(total))return send(res,400,{error:'النقط لازم رقم'});
       let effectiveTotal=total;
-      if(compId==='challenges'){
+      if(isChallengeCompId(compId)){
         /* The client's challenge total is computed in the embedded
            UI; on Android 3.9 it misses the multiplier for
            non-Confederation picks. The server recomputes from the
            stored picks and the client number never overwrites the
            official standings. */
-        const out=await recomputeChallengeUser(user.id)
+        const out=await recomputeChallengeUser(user.id,compId)
           .catch(e=>{console.error('challenge points recompute failed',e);
             return null;});
         /* Never fall through to the client total: a stale client
            re-reporting its pre-reset cumulative must not refill the
            standings. No stored picks means an official zero. */
         const row=out?null:await dbGet(
-          "SELECT total,gw_points FROM points WHERE user_id=? AND comp_id='challenges'",
-          [user.id]).catch(()=>null);
+          'SELECT total,gw_points FROM points WHERE user_id=? AND comp_id=?',
+          [user.id,compId]).catch(()=>null);
         broadcast('people',{compId});
         return send(res,200,{ok:true,
           total:out?out.total:(row?+row.total:0),
@@ -2667,6 +3009,88 @@ const server=http.createServer(async(req,res)=>{
           error:'crosses source unavailable'});
       }
     }
+
+    const im=/^\/insights\/([^/]+)$/.exec(p);
+    if(im&&req.method==='GET'){
+      const compId=decodeURIComponent(im[1]).slice(0,40);
+      if(!ALL_COMPS.includes(compId))
+        return send(res,404,{error:'القسم ده مش موجود'});
+      const out=await insightsFor(compId,user.id);
+      if(!out)return send(res,404,{error:'القسم ده مش موجود'});
+      return send(res,200,{ok:true,...out});
+    }
+    const plm=/^\/private-leagues\/([^/]+)$/.exec(p);
+    if(plm&&req.method==='GET'){
+      const compId=decodeURIComponent(plm[1]).slice(0,40);
+      if(!ALL_COMPS.includes(compId))
+        return send(res,404,{error:'القسم ده مش موجود'});
+      return send(res,200,{ok:true,comp:compId,
+        leagues:await privateLeaguesFor(compId,user.id)});
+    }
+    if(p==='/private-leagues'&&req.method==='POST'){
+      const b=await readBody(req);
+      const compId=String(b.compId||'').slice(0,40);
+      const name=String(b.name||'').trim().slice(0,60);
+      if(!ALL_COMPS.includes(compId)||!name)
+        return send(res,400,{error:'اكتب اسم الدوري واختار القسم'});
+      if(compId==='cafcc'&&!await claimForUser(user.id))
+        return send(res,403,{error:'دوريات الكونفدرالية الخاصة للمشاركين الـ18 بس'});
+      let code=null;
+      for(let i=0;i<20&&!code;i++){
+        const cand='MF-'+crypto.randomBytes(3).toString('hex')
+          .toUpperCase();
+        if(!await dbGet('SELECT id FROM private_leagues WHERE code=?',
+          [cand]))code=cand;
+      }
+      if(!code)return send(res,500,{error:'حاول تاني'});
+      let leagueId=null;
+      if(USE_PG){
+        const ins=await q(`INSERT INTO private_leagues
+          (comp_id,name,code,owner_id,created_at)
+          VALUES($1,$2,$3,$4,$5) RETURNING id`,
+          [compId,name,code,user.id,now()]);
+        leagueId=ins.rows[0].id;
+      }else{
+        await dbRun(`INSERT INTO private_leagues
+          (comp_id,name,code,owner_id,created_at) VALUES(?,?,?,?,?)`,
+          [compId,name,code,user.id,now()]);
+        const row=await dbGet(
+          'SELECT id FROM private_leagues WHERE code=?',[code]);
+        leagueId=row.id;
+      }
+      await dbRun(`INSERT INTO private_league_members
+        (league_id,user_id,joined_at) VALUES(?,?,?)
+        ON CONFLICT(league_id,user_id) DO NOTHING`,
+        [leagueId,user.id,now()]);
+      broadcast('people',{compId});
+      return send(res,200,{ok:true,league:{id:leagueId,name,code,
+        comp:compId}});
+    }
+    if(p==='/private-leagues/join'&&req.method==='POST'){
+      const b=await readBody(req);
+      const code=String(b.code||'').trim().toUpperCase().slice(0,20);
+      const lg=await dbGet(
+        'SELECT * FROM private_leagues WHERE code=?',[code]);
+      if(!lg)return send(res,404,{error:'كود الدوري ده مش موجود'});
+      if(lg.comp_id==='cafcc'&&!await claimForUser(user.id))
+        return send(res,403,{error:'دوريات الكونفدرالية الخاصة للمشاركين الـ18 بس'});
+      await dbRun(`INSERT INTO private_league_members
+        (league_id,user_id,joined_at) VALUES(?,?,?)
+        ON CONFLICT(league_id,user_id) DO NOTHING`,
+        [lg.id,user.id,now()]);
+      broadcast('people',{compId:lg.comp_id});
+      return send(res,200,{ok:true,league:{id:lg.id,name:lg.name,
+        code:lg.code,comp:lg.comp_id}});
+    }
+    if(p==='/private-leagues/leave'&&req.method==='POST'){
+      const b=await readBody(req);
+      const id=+b.id;
+      if(!Number.isInteger(id))
+        return send(res,400,{error:'الدوري مش موجود'});
+      await dbRun(`DELETE FROM private_league_members
+        WHERE league_id=? AND user_id=?`,[id,user.id]);
+      return send(res,200,{ok:true});
+    }
     const scm=/^\/scoring\/([^/]+)\/current$/.exec(p);
     if(scm&&req.method==='GET'){
       const compId=decodeURIComponent(scm[1]).slice(0,40);
@@ -2707,6 +3131,17 @@ const server=http.createServer(async(req,res)=>{
           nextStart:win?win.nextStart:null,round:win?win.round:null,
           h2h:await h2hData(),updatedAt:now()});
       }
+      if(isChallengeCompId(compId)){
+        const people=await leaguePeople(compId);
+        const wk=roundSummary(people.filter(x=>x.gwPoints!=null),
+          x=>+x.gwPoints||0);
+        const ov=roundSummary(people,x=>+x.pts||0);
+        return send(res,200,{people,section:challengeSectionOf(compId),
+          global:true,participants:people.length,
+          highest:wk.highest,highestOverall:ov.highest,
+          average:wk.average,
+          phase:null,nextStart:null,round:null,h2h:null,updatedAt:now()});
+      }
       return send(res,200,{people:await leaguePeople(compId),
         phase:win?win.phase:null,nextStart:win?win.nextStart:null,
         round:win?win.round:null,h2h:null,updatedAt:now()});
@@ -2738,5 +3173,5 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,CHALLENGE_SECTIONS,challengeSectionOf,isChallengeCompId,
   __setChallengeNowMsForTest:v=>{challengeNowOverride=v==null?null:+v;},recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};

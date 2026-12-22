@@ -208,6 +208,13 @@ function parseFotmobMatch(html){
         cleanSheet:minutes>=60&&concededWhileOn===0,
         crosses:flat.accurate_crosses
           ?num(flat,'accurate_crosses'):null,
+        keyPasses:flat.chances_created
+          ?num(flat,'chances_created')
+          :(flat.key_passes?num(flat,'key_passes'):null),
+        headerGoals:goals.filter(g=>String(g.playerId)===id
+          &&/header/i.test(g.goalDescription||'')).length,
+        outsideGoals:goals.filter(g=>String(g.playerId)===id
+          &&/outside/i.test(g.goalDescription||'')).length,
       };
     });
   /* Extra assists per owner rules: penalty won counts only when the
@@ -580,6 +587,16 @@ function createLeagueScorer(deps){
         cur.subOn=cur.subOn||!!row.stats.subOn;
         if(row.stats.crosses!=null)
           cur.crosses=(cur.crosses||0)+row.stats.crosses;
+        for(const k of ['saves','recoveries','duelsWon','dribbles',
+            'shots','penSave','headerGoals','outsideGoals'])
+          cur[k]=(cur[k]||0)+(row.stats[k]||0);
+        if(row.stats.keyPasses!=null)
+          cur.keyPasses=(cur.keyPasses||0)+row.stats.keyPasses;
+        cur.cleanSheet=!!(cur.cleanSheet||row.stats.cleanSheet);
+        cur.pass90=!!(cur.pass90||row.stats.pass90);
+        if(row.stats.ratingRank!=null&&(cur.ratingRank==null
+            ||row.stats.ratingRank<cur.ratingRank))
+          cur.ratingRank=row.stats.ratingRank;
         cur.matchStats=row.stats;cur.matches++;
         cur.breakdown.push(...pointsBreakdown(row.player.pos,row.stats));
         players[id]=cur;
