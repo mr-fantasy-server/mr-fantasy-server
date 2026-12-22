@@ -89,6 +89,9 @@ CREATE TABLE IF NOT EXISTS seed_people(
 CREATE TABLE IF NOT EXISTS h2h_scores(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
   updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));
+CREATE TABLE IF NOT EXISTS h2h_manual(
+  round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
+  updated_at INTEGER NOT NULL, PRIMARY KEY(round,name));
 CREATE TABLE IF NOT EXISTS download_counter(
   id INTEGER PRIMARY KEY CHECK(id=1), total INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER);
@@ -153,6 +156,9 @@ CREATE TABLE IF NOT EXISTS seed_people(
   claim_code_hash TEXT, claimed_by INTEGER UNIQUE REFERENCES users(id),
   claimed_at DOUBLE PRECISION);
 CREATE TABLE IF NOT EXISTS h2h_scores(
+  round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
+  updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));
+CREATE TABLE IF NOT EXISTS h2h_manual(
   round INTEGER NOT NULL, name TEXT NOT NULL, pts REAL NOT NULL,
   updated_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(round,name));
 CREATE TABLE IF NOT EXISTS download_counter(
@@ -597,6 +603,24 @@ async function isAdminRequest(req){
   if(!user)return false;
   const claim=await claimForUser(user.id);
   return !!claim&&claim.name===ADMIN_PARTICIPANT_NAME;
+}
+async function isOwnerUser(user){
+  if(!user)return false;
+  const claim=await claimForUser(user.id);
+  return !!claim&&claim.name===ADMIN_PARTICIPANT_NAME;
+}
+async function writeH2hScores(round,scores){
+  const valid=new Set(SEED_PEOPLE.map(x=>x[0]));
+  for(const [rawName,pts] of Object.entries(scores||{})){
+    const name=participantName(rawName);
+    if(valid.has(name)&&Number.isFinite(+pts))
+      await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(round,name) DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
+        [round,name,+pts,now()]);
+      await dbRun(`INSERT INTO h2h_manual(round,name,pts,updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(round,name) DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
+        [round,name,+pts,now()]);
+  }
 }
 /* ---------- owner's manual Confederation stats (server-driven) ----------
    The non-live scoring items (defensive contributions: recoveries /
@@ -1562,6 +1586,8 @@ async function recomputeCafccLeague(force,liveOverride){
       }
     }
     let updated=0,corrected=0,repairedLocks=0,noPreDeadline=0;
+    const manualH2h=new Set((await dbAll(
+      'SELECT name FROM h2h_manual WHERE round=?',[round])).map(r=>r.name));
     const afterDeadline=!!(window&&Date.now()>window.deadline);
     for(const seed of seeds){
       const stored=states.get(seed.claimed_by);
@@ -1582,6 +1608,7 @@ async function recomputeCafccLeague(force,liveOverride){
             total=excluded.total,gw=excluded.gw,gw_points=0,
             updated_at=excluded.updated_at`,
             [seed.claimed_by,+seed.pts,round,now()]);
+          if(!manualH2h.has(seed.name))
           await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
             VALUES(?,?,0,?) ON CONFLICT(round,name) DO UPDATE SET
             pts=0,updated_at=excluded.updated_at`,
@@ -1616,6 +1643,7 @@ async function recomputeCafccLeague(force,liveOverride){
         total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
         updated_at=excluded.updated_at`,
         [seed.claimed_by,total,round,gwPoints,now()]);
+      if(!manualH2h.has(seed.name))
       await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
         VALUES(?,?,?,?) ON CONFLICT(round,name) DO UPDATE SET
         pts=excluded.pts,updated_at=excluded.updated_at`,
@@ -2874,6 +2902,24 @@ const server=http.createServer(async(req,res)=>{
           ...(guard.applied?{}:{error:'ديدلاين التحديات قفل، مفيش تبديل لاعبين'})});
       }
       if(compId==='cafcc'&&stateToStore&&typeof stateToStore==='object'){
+        /* H2H results are owner-only (2026-12-22): the owner's
+           Android save syncs cafcc.h2hScores in state, so accept it
+           as official only from the owner; strip it for everyone
+           else so nobody else's entry persists or spreads. */
+        try{
+          const owner=await isOwnerUser(user);
+          const hs=stateToStore.cafcc&&stateToStore.cafcc.h2hScores;
+          if(owner&&hs&&typeof hs==='object'){
+            for(const [rd,scores] of Object.entries(hs)){
+              const round=+rd;
+              if(Number.isInteger(round)&&round>=3&&round<=19)
+                await writeH2hScores(round,scores);
+            }
+            broadcast('people',{compId:'cafcc'});
+          }else if(!owner&&stateToStore.cafcc){
+            delete stateToStore.cafcc.h2hScores;
+          }
+        }catch(e){console.error('h2h owner gate failed',e);}
         try{cafccInfo=await cafccRecordState(user.id,stateToStore);
           if(cafccInfo.changed){stateToStore=cafccInfo.state;
             updatedAt=Math.max(updatedAt,now());}
@@ -3147,18 +3193,13 @@ const server=http.createServer(async(req,res)=>{
         round:win?win.round:null,h2h:null,updatedAt:now()});
     }
     if(p==='/leagues/cafcc/h2h/scores'&&req.method==='POST'){
+      if(!(await isAdminRequest(req)))
+        return send(res,403,{error:'حفظ نتائج واحد ضد واحد للمالك بس'});
       const b=await readBody(req);
       const round=+b.round,scores=b.scores||{};
       if(!Number.isInteger(round)||round<3||round>19)
         return send(res,400,{error:'جولة غير صالحة'});
-      const valid=new Set(SEED_PEOPLE.map(x=>x[0]));
-      for(const [rawName,pts] of Object.entries(scores)){
-        const name=participantName(rawName);
-        if(valid.has(name)&&Number.isFinite(+pts))
-          await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at) VALUES(?,?,?,?)
-            ON CONFLICT(round,name) DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
-            [round,name,+pts,now()]);
-      }
+      await writeH2hScores(round,scores);
       broadcast('people',{compId:'cafcc'});
       return send(res,200,{ok:true,h2h:await h2hData()});
     }
