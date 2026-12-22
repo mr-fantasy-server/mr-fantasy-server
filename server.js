@@ -22,7 +22,14 @@ let challengesCrosses=null;
 try{challengesCrosses=require('./challenges-crosses');}catch(e){
   console.error('challenges crosses module missing',e.message);}
 const {createChallengeScorer,CHALLENGE_RESET_BEFORE,challengeWeekVoid,
-  sanitizeChallengeStore}=require('./challenges-server');
+  sanitizeChallengeStore,guardChallengeStore}=require('./challenges-server');
+/* Challenge deadline lock clock. Production always uses Date.now();
+   the override exists only so integration tests can travel across a
+   deadline in one process. It is reachable from code/tests only —
+   no HTTP route or env var can set it. */
+let challengeNowOverride=null;
+const challengeNowMs=()=>challengeNowOverride==null
+  ?Date.now():challengeNowOverride;
 /* Confederation points rules for every league (league-scoring.js):
    points only, activation at each league's first round after
    2026-12-22, Confederation itself untouched. Server recomputes
@@ -2349,11 +2356,59 @@ const server=http.createServer(async(req,res)=>{
       const compId=decodeURIComponent(sm[1]).slice(0,40);
       let updatedAt=+b.updatedAt||now();
       let stateToStore=b.state??{},cafccInfo=null;
-      if(compId==='challenges'&&stateToStore&&typeof stateToStore==='object'){
-        /* Old clients may re-upload pre-reset history/picks from local
-           storage; void weeks are stripped here so they can never
-           resurrect in the standings. Future picks pass through. */
-        stateToStore=sanitizeChallengeStore(stateToStore);
+      if(compId==='challenges'){
+        /* The ONLY route that writes challenge picks. The deadline
+           lock is enforced here against the stored picks, so an old
+           client (Android 3.7/3.9 embedded UI, stale device, forged
+           updatedAt) cannot swap picks after the Premier League
+           deadline, enter a locked week late, clear locked picks,
+           or jump to next week before every picked match finished.
+           Rejection is HTTP 200 with ok:false/applied:false and the
+           authoritative store: an HTTP error would poison the old
+           client's offline sync queue (the failed item stays at its
+           head and blocks every later sync), while this clears the
+           queue and the next pull overwrites its local picks with
+           the locked ones. Official standings are recomputed from
+           the authoritative picks either way. */
+        const serverNow=challengeNowMs();
+        const clientUpdatedAt=+b.updatedAt||serverNow;
+        const cur=await dbGet(
+          'SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
+          [user.id,'challenges']);
+        let stored=null;
+        if(cur){try{stored=JSON.parse(cur.state);}catch(e){}}
+        if(cur&&clientUpdatedAt<cur.updated_at
+            &&cur.updated_at<=serverNow+60000){
+          /* Stale device sync: a newer save already landed. Keep it.
+             A stored timestamp far in the future is treated as
+             poisoned and does not block saves forever. */
+          return send(res,200,{ok:false,applied:false,stale:true,
+            locked:false,reason:'stale-sync',
+            state:sanitizeChallengeStore(stored||{}),
+            updatedAt:cur.updated_at});
+        }
+        const guard=guardChallengeStore(stored,
+          (stateToStore&&typeof stateToStore==='object')?stateToStore:{},
+          challengeCatalog,serverNow);
+        /* Timestamps are server-bounded: a forged future updatedAt
+           must not poison later legitimate saves. */
+        const effectiveUpdatedAt=guard.applied
+          ?Math.max(serverNow,Math.min(clientUpdatedAt,serverNow+60000),
+            cur?Math.min(cur.updated_at+1,serverNow+60001):0)
+          :Math.max(serverNow,
+            cur?Math.min(cur.updated_at,serverNow+60000):0);
+        await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
+          VALUES(?,'challenges',?,?) ON CONFLICT(user_id,comp_id)
+          DO UPDATE SET state=excluded.state,
+          updated_at=excluded.updated_at`,
+          [user.id,JSON.stringify(guard.store),effectiveUpdatedAt]);
+        await recomputeChallengesSafe(true);
+        if(guard.applied)broadcast('state',{userId:user.id,compId});
+        return send(res,200,{ok:guard.applied,applied:guard.applied,
+          locked:guard.locked,reason:guard.reason,week:guard.week,
+          deadline:guard.deadline,state:guard.store,
+          updatedAt:effectiveUpdatedAt,
+          ...(guard.applied?{}:{error:'ديدلاين التحديات قفل، مفيش تبديل لاعبين'})});
       }
       if(compId==='cafcc'&&stateToStore&&typeof stateToStore==='object'){
         try{cafccInfo=await cafccRecordState(user.id,stateToStore);
@@ -2534,4 +2589,5 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,
+  __setChallengeNowMsForTest:v=>{challengeNowOverride=v==null?null:+v;},recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};

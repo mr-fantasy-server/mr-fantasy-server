@@ -71,18 +71,212 @@ const challengeWeekVoid=ds=>typeof ds==='string'&&ds<CHALLENGE_RESET_BEFORE;
 /* Strip void weeks from a client challenge store. Returns a new
    store; future picks/history survive, void picks are cleared so a
    stale client cannot resurrect them by re-syncing its old state. */
+function normalizeChallengePicks(list){
+  const seen=new Set(),picks=[];
+  for(const e of Array.isArray(list)?list:[]){
+    if(!e||typeof e.comp!=='string'||typeof e.id!=='string')continue;
+    const comp=e.comp.slice(0,40),id=e.id.slice(0,80),k=comp+':'+id;
+    if(seen.has(k)||picks.length>=6)continue;
+    seen.add(k);picks.push({comp,id});
+  }
+  return picks;
+}
+const challengePicksEqual=(a,b)=>{
+  const x=normalizeChallengePicks(a),y=normalizeChallengePicks(b);
+  if(x.length!==y.length)return false;
+  const keys=new Set(y.map(e=>e.comp+':'+e.id));
+  return x.every(e=>keys.has(e.comp+':'+e.id));
+};
 function sanitizeChallengeStore(store){
   const out=(store&&typeof store==='object')?{...store}:{week:'',picks:[],history:{}};
   const history={};
   if(out.history&&typeof out.history==='object')
     for(const[k,v]of Object.entries(out.history))
-      if(!challengeWeekVoid(k)&&Number.isFinite(+v))history[k]=+v;
+      /* Only real schedule weeks may carry history: cumulative()
+         sums history, so a bogus key would mint standings points. */
+      if(challengeByDate(k)&&!challengeWeekVoid(k)&&Number.isFinite(+v))
+        history[k]=+v;
   out.history=history;
   if(challengeWeekVoid(out.week)){out.week='';out.picks=[];}
-  if(!Array.isArray(out.picks))out.picks=[];
-  if(challengeWeekVoid(out.lastWeek)){delete out.lastWeek;delete out.lastPicks;}
+  out.picks=normalizeChallengePicks(out.picks);
+  if(out.lastWeek!=null){
+    if(!challengeByDate(out.lastWeek)||challengeWeekVoid(out.lastWeek)){
+      delete out.lastWeek;delete out.lastPicks;
+    }else out.lastPicks=normalizeChallengePicks(out.lastPicks);
+  }
   out.resetEpoch=CHALLENGE_RESET_BEFORE;
   return out;
+}
+
+/* ---------- server-side deadline lock (bundled 4.0 staging) ----------
+   Owner's rule, enforced here so an old client (Android 3.7 with its
+   per-player lock, or any stale/forged sync) cannot swap challenge
+   picks after the deadline: the deadline is 90 minutes before the
+   first Premier League kickoff in the challenge window (window =
+   Friday 00:00 Africa/Cairo, +7 days, exactly as the app computes
+   it; a week with no Premier League fixture falls back to the
+   window start, again as the app does). From the deadline the six
+   picks are final; swapping reopens only for NEXT week's challenge
+   and only once every picked player's match has finished (kickoff
+   +150min, or state 'post' — the app's rule; with no picks, once
+   every Premier League match in the window has finished).
+   Server arrival time governs, never the client-sent updatedAt:
+   a pick edited offline before the deadline but first synced after
+   it is rejected, because a claimed pre-deadline timestamp cannot
+   be distinguished from a forged one. */
+function cairoOffsetMs(utcMs){
+  try{
+    const parts=new Intl.DateTimeFormat('en-US',{timeZone:'Africa/Cairo',
+      year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',
+      minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+      .formatToParts(new Date(utcMs));
+    const v={};for(const x of parts)v[x.type]=+x.value;
+    return Date.UTC(v.year,v.month-1,v.day,v.hour,v.minute,v.second)-utcMs;
+  }catch(e){return 2*3600e3;}
+}
+function challengeWindowMs(ch){
+  const[a,b,c]=String(ch&&ch.date||ch).split('-').map(Number);
+  const guess=Date.UTC(a,b-1,c);
+  /* Offset from 12h before UTC midnight so a DST-start Friday
+     (2027-04-30, when Cairo midnight does not exist) resolves to
+     the transition instant, matching new Date(y,m,d) in Cairo. */
+  const start=guess-cairoOffsetMs(guess-12*3600e3);
+  return {start,end:start+7*86400e3};
+}
+function challengeFixturesInWindow(catalog,compId,ch){
+  const cc=(catalog&&catalog.competitions||[]).find(x=>x.id===compId);
+  if(!cc)return [];
+  const{start,end}=challengeWindowMs(ch);
+  return (cc.fixtures||[]).filter(f=>{
+    const t=new Date(f.date).getTime();
+    return Number.isFinite(t)&&t>=start&&t<end;
+  }).sort((x,y)=>new Date(x.date)-new Date(y.date));
+}
+function challengeDeadlineMs(ch,catalog){
+  const fx=challengeFixturesInWindow(catalog,'epl',ch);
+  if(!fx.length)return challengeWindowMs(ch).start;
+  return new Date(fx[0].date).getTime()-90*60000;
+}
+function challengeFixtureForPick(catalog,ch,pick){
+  const cc=(catalog&&catalog.competitions||[])
+    .find(x=>x.id===(pick&&pick.comp));
+  if(!cc)return null;
+  const p=(cc.players||[]).find(x=>String(x.id)===String(pick.id));
+  if(!p)return null;
+  const{start,end}=challengeWindowMs(ch);
+  return (cc.fixtures||[]).filter(f=>
+    (String(f.home)===String(p.team)||String(f.away)===String(p.team))
+    &&new Date(f.date).getTime()>=start&&new Date(f.date).getTime()<end)
+    .sort((x,y)=>new Date(x.date)-new Date(y.date))[0]||null;
+}
+const challengeFixtureFinished=(f,nowMs)=>!!f&&(f.state==='post'
+  ||nowMs>=new Date(f.date).getTime()+150*60000);
+function challengeAllFinished(catalog,ch,picks,nowMs){
+  /* Mirror the app: unknown picks are dropped first; if none are
+     left, every Premier League match in the window must be over
+     (and a window with none never opens early). */
+  const known=normalizeChallengePicks(picks).filter(e=>{
+    const cc=(catalog&&catalog.competitions||[]).find(x=>x.id===e.comp);
+    return cc&&(cc.players||[]).some(p=>String(p.id)===String(e.id));
+  });
+  if(known.length)return known.every(e=>{
+    const f=challengeFixtureForPick(catalog,ch,e);
+    return !f||challengeFixtureFinished(f,nowMs);
+  });
+  const fx=challengeFixturesInWindow(catalog,'epl',ch);
+  return fx.length>0&&fx.every(f=>challengeFixtureFinished(f,nowMs));
+}
+function challengePhaseAt(nowMs){
+  for(let i=0;i<CHALLENGE_SCHEDULE.length;i++){
+    const ch=CHALLENGE_SCHEDULE[i],{end}=challengeWindowMs(ch);
+    if(nowMs<end)return {current:ch,next:CHALLENGE_SCHEDULE[i+1]||null,idx:i};
+  }
+  return {current:null,next:null,idx:CHALLENGE_SCHEDULE.length};
+}
+/* Decide one incoming challenge store against the stored one.
+   Returns {applied,locked,reason,week,deadline,store}: when not
+   applied, store is the authoritative stored store, unchanged.
+   Accepted stores still have locked-week history/lastPicks frozen
+   to the stored values, so a late sync cannot rewrite a finished
+   week's record even while re-sending the same picks. */
+function guardChallengeStore(storedRaw,incomingRaw,catalog,nowMs){
+  const now=nowMs==null?Date.now():nowMs;
+  const stored=(storedRaw&&typeof storedRaw==='object')
+    ?sanitizeChallengeStore(storedRaw):null;
+  const incoming=sanitizeChallengeStore(
+    (incomingRaw&&typeof incomingRaw==='object')?incomingRaw:{});
+  const authoritative=stored||{week:'',picks:[],history:{},
+    resetEpoch:CHALLENGE_RESET_BEFORE};
+  const reject=(reason,week,deadline)=>({applied:false,locked:true,
+    reason,week:week||authoritative.week||'',
+    deadline:deadline==null?null:deadline,store:authoritative});
+  const mergeAccepted=store=>{
+    const out={...store};
+    const history={};
+    for(const[k,v]of Object.entries(store.history||{})){
+      const ch=challengeByDate(k);if(!ch)continue;
+      if(now>=challengeDeadlineMs(ch,catalog)){
+        if(stored&&stored.history&&stored.history[k]!=null)
+          history[k]=stored.history[k];
+      }else history[k]=v;
+    }
+    if(stored)for(const[k,v]of Object.entries(stored.history||{})){
+      const ch=challengeByDate(k);
+      if(ch&&now>=challengeDeadlineMs(ch,catalog))history[k]=v;
+    }
+    out.history=history;
+    const lastOk=!!(incoming.lastWeek&&challengeByDate(incoming.lastWeek)
+      &&stored&&((stored.lastWeek===incoming.lastWeek
+        &&challengePicksEqual(stored.lastPicks,incoming.lastPicks))
+        ||(stored.week===incoming.lastWeek
+          &&challengePicksEqual(stored.picks,incoming.lastPicks))));
+    if(lastOk){
+      out.lastWeek=incoming.lastWeek;
+      out.lastPicks=normalizeChallengePicks(incoming.lastPicks);
+    }else if(stored&&stored.lastWeek&&challengeByDate(stored.lastWeek)){
+      out.lastWeek=stored.lastWeek;
+      out.lastPicks=normalizeChallengePicks(stored.lastPicks);
+    }else{delete out.lastWeek;delete out.lastPicks;}
+    out.resetEpoch=CHALLENGE_RESET_BEFORE;
+    return out;
+  };
+  const accept=(reason,week,deadline,store)=>({applied:true,locked:false,
+    reason,week,deadline:deadline==null?null:deadline,
+    store:mergeAccepted(store||incoming)});
+  const inCh=challengeByDate(incoming.week);
+  const stCh=stored?challengeByDate(stored.week):null;
+  /* Idempotent re-sync of the same week+picks always passes (its
+     history/lastPicks are still frozen by mergeAccepted). */
+  if(stored&&incoming.week===stored.week
+      &&challengePicksEqual(incoming.picks,stored.picks))
+    return accept('unchanged',incoming.week,
+      inCh?challengeDeadlineMs(inCh,catalog):null);
+  if(!inCh){
+    if(stored&&stored.picks.length)
+      return reject('invalid-week',stored.week,
+        stCh?challengeDeadlineMs(stCh,catalog):null);
+    if(incoming.picks.length)return reject('invalid-week','',null);
+    return accept('empty','',null,{...incoming,week:'',picks:[]});
+  }
+  const deadline=challengeDeadlineMs(inCh,catalog);
+  if(now>=deadline)return reject('deadline-passed',inCh.date,deadline);
+  const{current,next}=challengePhaseAt(now);
+  if(!current||(inCh.date!==current.date
+      &&(!next||inCh.date!==next.date)))
+    return reject('week-not-open',inCh.date,deadline);
+  if(stCh&&stored.week>incoming.week)
+    return reject('week-regression',stored.week,
+      challengeDeadlineMs(stCh,catalog));
+  if(next&&inCh.date===next.date
+      &&!(stored&&stored.week===incoming.week)){
+    const{start}=challengeWindowMs(current);
+    const curDeadline=challengeDeadlineMs(current,catalog);
+    const curPicks=(stored&&stored.week===current.date)?stored.picks:[];
+    if(now<start||now<curDeadline
+        ||!challengeAllFinished(catalog,current,curPicks,now))
+      return reject('current-week-not-finished',current.date,curDeadline);
+  }
+  return accept('before-deadline',inCh.date,deadline);
 }
 
 function createChallengeScorer(deps){
@@ -347,4 +541,7 @@ function createChallengeScorer(deps){
 }
 module.exports={CHALLENGE_SCHEDULE,challengeDate,challengeWindow,
   currentChallenge,challengeByDate,createChallengeScorer,
-  CHALLENGE_RESET_BEFORE,challengeWeekVoid,sanitizeChallengeStore};
+  CHALLENGE_RESET_BEFORE,challengeWeekVoid,sanitizeChallengeStore,
+  normalizeChallengePicks,challengePicksEqual,challengeWindowMs,
+  challengeDeadlineMs,challengeFixtureForPick,challengeAllFinished,
+  challengePhaseAt,guardChallengeStore};
