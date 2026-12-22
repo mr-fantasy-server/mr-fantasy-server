@@ -8,6 +8,22 @@
    Node >=22) for development/tests. No secrets in code: env vars only. */
 const http=require('http'),crypto=require('crypto'),fs=require('fs'),path=require('path');
 const cafccLive=require('./cafcc-live');
+/* Challenge standings are recomputed on the server (see
+   challenges-server.js): Android 3.9 embeds its UI, so its challenge
+   cards cannot receive subOn/crosses from a server publish, but the
+   standings it reads from here can and must carry the multiplier.
+   Crosses stay gated until the owner decides the rule wording
+   (source counts accurate crosses incl. set pieces, text says open
+   play): set CHALLENGE_CROSSES_ENABLED=1 on the server to enable. */
+let challengeCatalog={competitions:[]};
+try{challengeCatalog=require('./challenge-catalog');}catch(e){
+  console.error('challenge catalog missing',e.message);}
+let challengesCrosses=null;
+try{challengesCrosses=require('./challenges-crosses');}catch(e){
+  console.error('challenges crosses module missing',e.message);}
+const {createChallengeScorer}=require('./challenges-server');
+const challengeCrossesEnabled=()=>
+  process.env.CHALLENGE_CROSSES_ENABLED==='1';
 
 const PORT=+(process.env.PORT||8787);
 const DATABASE_URL=process.env.DATABASE_URL||'';
@@ -53,7 +69,11 @@ CREATE TABLE IF NOT EXISTS cafcc_history(
 CREATE INDEX IF NOT EXISTS cafcc_history_user_at ON cafcc_history(user_id,at);
 CREATE TABLE IF NOT EXISTS cafcc_locks(
   user_id INTEGER NOT NULL, round INTEGER NOT NULL, snapshot TEXT NOT NULL,
-  locked_at INTEGER NOT NULL, PRIMARY KEY(user_id,round));`;
+  locked_at INTEGER NOT NULL, PRIMARY KEY(user_id,round));
+CREATE TABLE IF NOT EXISTS challenge_scores(
+  user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
+  detail TEXT, updated_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id,week));`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
 CREATE TABLE IF NOT EXISTS users(
@@ -93,7 +113,11 @@ CREATE TABLE IF NOT EXISTS cafcc_history(
 CREATE INDEX IF NOT EXISTS cafcc_history_user_at ON cafcc_history(user_id,at);
 CREATE TABLE IF NOT EXISTS cafcc_locks(
   user_id INTEGER NOT NULL, round INTEGER NOT NULL, snapshot TEXT NOT NULL,
-  locked_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(user_id,round));`;
+  locked_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(user_id,round));
+CREATE TABLE IF NOT EXISTS challenge_scores(
+  user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
+  detail TEXT, updated_at DOUBLE PRECISION NOT NULL,
+  PRIMARY KEY(user_id,week));`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
@@ -1020,7 +1044,17 @@ function cafccLiveForApp(live,nowMs){
   const at=Number.isFinite(+nowMs)?+nowMs:Date.now();
   const finished=!!(window&&(window.allPost||at>=window.end));
   const afterDeadline=!!(window&&at>window.deadline);
-  return {...live,
+  /* Crosses gate: while CHALLENGE_CROSSES_ENABLED is off, never let
+     a crosses field reach the app through the Confederation feed
+     (FotMob fallback can carry it), or crosses3 would multiply
+     before the owner decides the open-play wording. */
+  const players=challengeCrossesEnabled()?live.players
+    :(live.players||[]).map(fp=>({...fp,rounds:Object.fromEntries(
+      Object.entries(fp.rounds||{}).map(([r,st])=>{
+        if(!st||st.crosses==null)return [r,st];
+        const clean={...st};delete clean.crosses;return [r,clean];
+      }))}));
+  return {...live,players,
     currentRound:finished?round+1:round,
     scoringRound:round,
     nextRound:afterDeadline?round+1:round,
@@ -1428,6 +1462,95 @@ async function sendResetEmail(email,code){
   return true;
 }
 
+/* ---------- challenge standings, recomputed on the server ---------- */
+async function cafccChallengeStats(){
+  const live=mergeCafccManual(await cafccLive.getLive(),
+    await cafccManualData());
+  const round=live.currentRound||3;
+  const out=new Map(),score=new Map();
+  for(const fp of live.players||[]){
+    const teamId=CAFCC_TEAMS[cafccNorm(fp.teamName)]||null;
+    const target=cafccNorm(fp.name);
+    let best=null,bestScore=0;
+    for(const pl of CAFCC_CATALOG){
+      if(teamId&&pl.team!==teamId)continue;
+      const sc=cafccNameScore(cafccNorm(pl.latin),target);
+      if(sc>bestScore){bestScore=sc;best=pl;}
+    }
+    if(!best||bestScore<70)continue;
+    if(bestScore<=(score.get(best.id)||0))continue;
+    score.set(best.id,bestScore);
+    const st=(fp.rounds||{})[round]||null;
+    out.set(best.id,{base:st?cafccMatchPoints(best.pos,st):0,
+      goals:st?st.goals||0:0,assists:st?st.assists||0:0,
+      subOn:!!(st&&st.subOn),
+      crosses:st&&st.crosses!=null?st.crosses:null});
+  }
+  return out;
+}
+const challengeScorer=createChallengeScorer({
+  catalog:challengeCatalog,crosses:challengesCrosses,
+  crossesEnabled:challengeCrossesEnabled,
+  getCafccStats:cafccChallengeStats});
+let challengesRecomputeAt=0,challengesRecomputing=null;
+async function recomputeChallengeUser(userId){
+  const row=await dbGet(
+    "SELECT state FROM states WHERE user_id=? AND comp_id='challenges'",
+    [userId]);
+  if(!row)return null;
+  let store=null;try{store=JSON.parse(row.state);}catch(e){}
+  if(!store||typeof store!=='object')return null;
+  const serverScores={};
+  for(const r of await dbAll(
+      'SELECT week,points FROM challenge_scores WHERE user_id=?',[userId]))
+    serverScores[r.week]=+r.points;
+  const out=await challengeScorer.cumulative(store,serverScores);
+  const existing=await dbGet(
+    "SELECT total FROM points WHERE user_id=? AND comp_id='challenges'",
+    [userId]);
+  if(out.unresolved&&existing){
+    /* A dead source must not lower an official total we already
+       published; keep the last good standings row. */
+    return {...out,total:+existing.total,keptLastGood:true};
+  }
+  if(out.detail&&!out.detail.unresolved)
+    await dbRun(`INSERT INTO challenge_scores(user_id,week,points,detail,updated_at)
+      VALUES(?,?,?,?,?) ON CONFLICT(user_id,week) DO UPDATE SET
+      points=excluded.points,detail=excluded.detail,
+      updated_at=excluded.updated_at`,
+      [userId,out.detail.week,out.detail.total,
+       JSON.stringify(out.detail),now()]);
+  const gw=challengeScorer.currentChallenge().idx+1;
+  await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+    VALUES(?,'challenges',?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+    total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
+    updated_at=excluded.updated_at`,
+    [userId,out.total,gw,out.weekPoints,now()]);
+  return out;
+}
+async function recomputeChallenges(force){
+  if(challengesRecomputing)return challengesRecomputing;
+  if(!force&&Date.now()-challengesRecomputeAt<45000)
+    return {updated:0,skipped:'cached'};
+  challengesRecomputeAt=Date.now();
+  challengesRecomputing=(async()=>{
+    let updated=0;
+    for(const r of await dbAll(
+        "SELECT user_id FROM states WHERE comp_id='challenges'")){
+      try{if(await recomputeChallengeUser(r.user_id))updated++;}
+      catch(e){console.error('challenge recompute failed',r.user_id,e);}
+    }
+    return {updated};
+  })();
+  try{return await challengesRecomputing;}
+  finally{challengesRecomputing=null;}
+}
+async function recomputeChallengesSafe(force){
+  try{return await recomputeChallenges(force);}
+  catch(e){console.error('challenges recompute failed',e);
+    return {updated:0,error:e.message};}
+}
+
 /* ---------- leagues ---------- */
 function normName(n){return String(n||'').trim().replace(/\s+/g,' ').toLowerCase();}
 /* Public squad view: only the picks/lineup a league rival needs to see.
@@ -1466,6 +1589,7 @@ function stateHasPicks(compId,raw){
 }
 async function leaguePeople(compId){
   if(compId==='cafcc')await recomputeCafccSafe(false);
+  if(compId==='challenges')await recomputeChallengesSafe(false);
   const users=await dbAll(`SELECT u.id,u.name,u.avatar,u.email,
       COALESCE(p.total,0) AS total,p.gw,p.gw_points,p.updated_at
     FROM users u LEFT JOIN points p ON p.user_id=u.id AND p.comp_id=?`,[compId]);
@@ -1564,6 +1688,18 @@ async function participantSquad(compId,key){
       if(snap&&snap.squad.length)await showFrozen(snap,+latest.round);
       else{squad=null;reasonOverride='no-locked-squad';}
     }
+  }
+  if(compId==='challenges'&&squad){
+    /* Android renders the participant cards locally (unmultiplied for
+       non-Confederation picks); the totals it reads from here are
+       server-recomputed. History is corrected so a finished week's
+       total is right, and challengeDetail carries per-pick server
+       points for clients that can render them. */
+    try{
+      const out=await recomputeChallengeUser(userId);
+      if(out){squad.history=out.history;squad.challengeDetail=out.detail;
+        person.pts=out.total;person.gwPoints=out.weekPoints;}
+    }catch(e){console.error('challenge participant recompute failed',e);}
   }
   const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
   return {person,squad:has?squad:null,
@@ -1921,6 +2057,7 @@ const server=http.createServer(async(req,res)=>{
           [user.id,compId,JSON.stringify(stateToStore),updatedAt]);
       }
       if(compId==='cafcc')await recomputeCafccSafe(true);
+      if(compId==='challenges')await recomputeChallengesSafe(true);
       broadcast('state',{userId:user.id,compId});
       return send(res,200,{ok:true,
         repaired:!!(cafccInfo&&cafccInfo.changed),
@@ -1936,6 +2073,21 @@ const server=http.createServer(async(req,res)=>{
         gwPoints=b.gwPoints==null?(b.gw_points==null?null:+b.gw_points):+b.gwPoints;
       if(!Number.isFinite(total))return send(res,400,{error:'النقط لازم رقم'});
       let effectiveTotal=total;
+      if(compId==='challenges'){
+        /* The client's challenge total is computed in the embedded
+           UI; on Android 3.9 it misses the multiplier for
+           non-Confederation picks. The server recomputes from the
+           stored picks and the client number never overwrites the
+           official standings. */
+        const out=await recomputeChallengeUser(user.id)
+          .catch(e=>{console.error('challenge points recompute failed',e);
+            return null;});
+        if(out){
+          broadcast('people',{compId});
+          return send(res,200,{ok:true,total:out.total,
+            gwPoints:out.weekPoints,serverComputed:true});
+        }
+      }
       if(compId==='cafcc'){
         const claim=await claimForUser(user.id);
         if(claim){
@@ -1971,6 +2123,28 @@ const server=http.createServer(async(req,res)=>{
       broadcast('points',{compId,name:user.name,total:effectiveTotal,gw,gwPoints});
       broadcast('people',{compId});
       return send(res,200,{ok:true,total:effectiveTotal});
+    }
+    if(p==='/challenges/crosses'&&req.method==='GET'){
+      if(!challengeCrossesEnabled()||!challengesCrosses)
+        return send(res,200,{ok:true,enabled:false,crosses:null});
+      const compId=String(url.searchParams.get('comp')||'').slice(0,40);
+      const home=String(url.searchParams.get('home')||'').slice(0,80);
+      const away=String(url.searchParams.get('away')||'').slice(0,80);
+      const date=String(url.searchParams.get('date')||'').slice(0,40);
+      const player=String(url.searchParams.get('player')||'').slice(0,120);
+      const team=String(url.searchParams.get('team')||'').slice(0,80);
+      if(!compId||!home||!away||!date||!player)
+        return send(res,400,{error:'comp/home/away/date/player مطلوبين'});
+      try{
+        const data=await challengesCrosses.crossesForFixture(
+          {comp:compId,home,away,date});
+        return send(res,200,{ok:true,enabled:true,
+          crosses:challengesCrosses.playerCrosses(data,player,team),
+          source:data.source,matchId:data.matchId});
+      }catch(e){
+        return send(res,200,{ok:true,enabled:true,crosses:null,
+          error:'crosses source unavailable'});
+      }
     }
     const pm=/^\/leagues\/([^/]+)\/people\/(.+)\/squad$/.exec(p);
     if(pm&&req.method==='GET'){
@@ -2012,4 +2186,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
