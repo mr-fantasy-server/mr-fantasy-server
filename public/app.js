@@ -2646,9 +2646,9 @@ function leaguesHtml(c,s){
   const srv=serverLeagues[c.id]||(isCafcc(c)?serverLeague:null);
   const rawPeople=(srv&&srv.people)||[];
   const live=rawPeople.length;
-  /* Summary pseudo-rows travel in people[] so Android 4.0 shows
-     highest/average from the server with no APK; the PWA renders
-     them as a proper panel instead of table rows. */
+  /* people[] holds real competitors only. Highest/average travel in
+     srv.global / srv.roundHighest fields and render as a panel here;
+     Android 4.0 has no non-person surface for them. */
   const people=live?rawPeople.filter(m=>!m.summary&&!(m.key||'').startsWith('summary:'))
     :(isCafcc(c)?[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts):[]);
   let classic='';
