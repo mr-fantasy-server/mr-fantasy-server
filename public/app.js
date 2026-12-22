@@ -452,8 +452,68 @@ async function serverAuth(email,pw,reg,name,avatar,claimCode){
   await pullSync();
   return data;
 }
-/* Live league sync: server people/H2H via polling every ~15s
-   (Vercel serverless: no long-lived SSE connections). */
+/* ---------- H2H draft protection (2026-12-22) ----------
+   Owner typing H2H scores must never be wiped by polling: every
+   keystroke is saved to a local draft (separate from synced state,
+   so pullSync/server data cannot overwrite it), the draft wins over
+   server scores until saved, and background refreshes never
+   re-render the leagues screen while a draft is unsaved or an
+   H2H input is focused. Fast polling runs only while a match is
+   actually live; otherwise refresh is slow and render-on-change. */
+let h2hEditing=false, h2hRenderDeferred=false;
+function h2hDraftKey(){return userPrefix()+'mf-h2h-draft';}
+function loadH2hDraft(){try{return JSON.parse(localStorage.getItem(h2hDraftKey()))||{};}catch(e){return {};}}
+function saveH2hDraft(d){try{localStorage.setItem(h2hDraftKey(),JSON.stringify(d));}catch(e){}}
+function h2hDraftFor(round){const d=loadH2hDraft();return (d&&d[round])||null;}
+function h2hDraftDirty(){
+  const d=loadH2hDraft();
+  return Object.values(d).some(r=>r&&Object.keys(r).length);
+}
+window.h2hDraftInput=function(el){
+  const round=el.getAttribute('data-round'),name=el.getAttribute('data-name');
+  if(!round||!name)return;
+  const d=loadH2hDraft();d[round]=d[round]||{};
+  d[round][name]=el.value; /* keep '' so clearing a score sticks */
+  saveH2hDraft(d);
+};
+window.h2hDraftFocus=function(){h2hEditing=true;};
+window.h2hDraftBlur=function(){
+  setTimeout(()=>{
+    const a=document.activeElement;
+    if(a&&a.classList&&a.classList.contains('h2hscore'))return;
+    h2hEditing=false;
+    if(h2hRenderDeferred&&!h2hDraftDirty()){h2hRenderDeferred=false;render();}
+  },50);
+};
+window.clearH2hDraft=function(round){
+  const d=loadH2hDraft();delete d[round];saveH2hDraft(d);
+  h2hRenderDeferred=false;render();
+};
+function h2hGuardActive(){
+  return tab==='leagues'&&compId==='cafcc'&&(h2hEditing||h2hDraftDirty());
+}
+/* Background (polling) renders go through here: never rebuild the
+   screen under the owner's fingers. Data still updates in memory;
+   the deferred render flushes after save/clear/blur. */
+function backgroundRender(){
+  if(h2hGuardActive()){h2hRenderDeferred=true;return;}
+  render();
+}
+function anyLiveMatch(){
+  const now=Date.now();
+  try{
+    return DATA.competitions.some(c=>{
+      if(c.liveMatches&&c.liveMatches.some(m=>m.state==='in'))return true;
+      return (c.fixtures||[]).some(f=>f.state==='in'
+        &&new Date(f.date).getTime()<=now
+        &&now-new Date(f.date).getTime()<3*3600e3);
+    });
+  }catch(e){return false;}
+}
+/* Live league sync: server people/H2H via polling
+   (Vercel serverless: no long-lived SSE connections).
+   Fast (5s) only while a match is live; slow (60s) otherwise,
+   and re-render only when the payload actually changed. */
 let serverLeague=null, serverLeagueAt=0, leaguePollTimer=null;
 const serverLeagues={}, serverLeaguesAt={};
 async function refreshServerLeague(force,cid){
@@ -463,9 +523,10 @@ async function refreshServerLeague(force,cid){
   serverLeaguesAt[cid]=Date.now();
   try{
     const data=await apiFetch('/leagues/'+encodeURIComponent(cid));
+    const changed=JSON.stringify(serverLeagues[cid]||null)!==JSON.stringify(data);
     serverLeagues[cid]=data;
     if(cid==='cafcc'){serverLeague=data;serverLeagueAt=Date.now();}
-    if(tab==='leagues')render();
+    if(changed&&tab==='leagues')backgroundRender();
   }catch(e){}
 }
 function stopLeaguePolling(){
@@ -476,15 +537,22 @@ function connectEvents(){
   stopLeaguePolling();
   if(!apiBase()||typeof setInterval==='undefined')return;
   const s=sessionData();if(!s||!s.token||!s.server)return;
+  let tick=0;
   leaguePollTimer=setInterval(()=>{
     if(typeof document!=='undefined'&&document.hidden)return;
     if(!currentUser||!apiBase()){stopLeaguePolling();return;}
+    tick++;
+    const live=anyLiveMatch();
+    /* No live match: one slow refresh a minute, no fast polling
+       and (via change detection + draft guard) no screen rebuild
+       while the owner is typing H2H scores. */
+    if(!live&&tick%12!==0)return;
     refreshServerLeague(true,compId||'cafcc');
     if(compId&&compId!=='cafcc')refreshServerLeague(true,'cafcc');
     refreshCafccLive(false);
     if(compId)refreshLeagueScoring(compId,false);
     if(tab==='challenges'){refreshChallengeLeague(true);refreshChallengeStats(false);}
-  },15000);
+  },5000);
 }
 if(typeof document!=='undefined'&&document.addEventListener){
   document.addEventListener('visibilitychange',()=>{
@@ -748,7 +816,7 @@ async function refreshCafccLive(force){
       if(p.basePoints!=null)p.points=p.basePoints;
     }
     window.__cafccUnmatched=unmatched;
-    if(compId==='cafcc'){queuePointsSync();render();}
+    if(compId==='cafcc'){queuePointsSync();backgroundRender();}
   }catch(e){/* feed down: keep owner's base points, retry next poll */}
   cafccLiveBusy=false;
 }
@@ -773,7 +841,7 @@ async function refreshLeagueScoring(cid,force){
       for(const pl of c.players){pl.liveGwPoints=0;pl.matchStats=null;
         pl.pointsBreakdown=[];pl.gwGoals=0;pl.gwAssists=0;}
       c.scoringActive=true;
-      if(compId===cid)render();
+      if(compId===cid)backgroundRender();
       return;
     }
     if(!data.active){c.scoringActive=false;return;} /* before activation: old points stay */
@@ -796,7 +864,7 @@ async function refreshLeagueScoring(cid,force){
     }
     c.scoringRound=data.round;c.scoringActive=true;
     c.scoringUnresolved=!!data.unresolved;
-    if(compId===cid){if(!data.unresolved)queuePointsSync();render();}
+    if(compId===cid){if(!data.unresolved)queuePointsSync();backgroundRender();}
   }catch(e){/* feed down: keep last points, retry next poll */}
 }
 window.refreshLeagueScoring=refreshLeagueScoring;
@@ -2787,8 +2855,14 @@ function cafccH2hHtml(c,s){
   const cf=ensureCafcc(s);cf.h2hScores=cf.h2hScores||{};
   const rounds=(srv&&srv.rounds)||h.rounds;
   if(h2hRound==null||!rounds.some(r=>r.round===h2hRound))h2hRound=rounds[0].round;
-  const scoresOf=r=>isOwner?(cf.h2hScores[r.round]||(srv&&srv.scores&&srv.scores[r.round])||{})
-    :((srv&&srv.scores&&srv.scores[r.round])||{});
+  const scoresOf=r=>{
+    const base=isOwner?(cf.h2hScores[r.round]||(srv&&srv.scores&&srv.scores[r.round])||{})
+      :((srv&&srv.scores&&srv.scores[r.round])||{});
+    if(!isOwner)return base;
+    const draft=h2hDraftFor(r.round);
+    /* Unsaved draft beats server data, including cleared ('') cells. */
+    return draft?{...base,...draft}:base;
+  };
   const st={};h.participants.forEach(n=>st[n]={name:n,played:0,won:0,drawn:0,lost:0,ptsFor:0,h2hPts:0});
   for(const r of rounds){
     const sc=scoresOf(r);
@@ -2806,7 +2880,7 @@ function cafccH2hHtml(c,s){
   const cur=rounds.find(r=>r.round===h2hRound);
   const sc=scoresOf(cur);
   const scoreCell=(name)=>isOwner
-    ?`<input class="h2hscore" type="number" inputmode="numeric" id="h2h-${esc(name)}" value="${sc[name]??''}" placeholder="—">`
+    ?`<input class="h2hscore" type="number" inputmode="numeric" id="h2h-${esc(name)}" data-round="${cur.round}" data-name="${esc(name)}" value="${esc(sc[name]??'')}" placeholder="—" oninput="h2hDraftInput(this)" onfocus="h2hDraftFocus()" onblur="h2hDraftBlur()">`
     :`<span class="sc">${sc[name]??'—'}</span>`;
   return `<div class="panel"><h3>⚔️ دوري واحد ضد واحد</h3>
     <p class="note">بين الـ18 مشاركًا، بيبدأ من الجولة الجاية (الجولة ${h.startRound}) من غير نتائج سابقة · كل جولة الخصم عشوائي بالقرعة · 17 جولة، كل واحد يقابل الكل مرة من غير تكرار · الفوز 3 والتعادل نقطة</p>
@@ -2818,25 +2892,29 @@ function cafccH2hHtml(c,s){
     <label>اختار الجولة</label>
     <select onchange="setH2hRound(this.value)">${rounds.map(r=>`<option value="${r.round}" ${r.round===cur.round?'selected':''}>الجولة ${r.round}</option>`).join('')}</select>
     ${cur.fixtures.map(f=>`<div class="fixture h2hfx"><span class="tm">${esc(f.home)}</span>${scoreCell(f.home)}<span class="sc">ضد</span>${scoreCell(f.away)}<span class="tm away">${esc(f.away)}</span></div>`).join('')}
-    ${isOwner?`<p class="note">اكتب نقط كل واحد في الجولة دي بعد ما تخلص، واضغط حفظ النتائج عشان الترتيب يتحدث عند الكل.</p>
-    <button class="btn gold small" onclick="saveH2hScores(${cur.round})">حفظ نتائج الجولة ${cur.round}</button>`:''}</div>`;
+    ${isOwner?`<p class="note">اكتب نقط كل واحد في الجولة دي بعد ما تخلص، واضغط حفظ النتائج عشان الترتيب يتحدث عند الكل.${h2hDraftFor(cur.round)?' 📝 عندك مسودة محفوظة على الجهاز لسه ما اتحفظتش عند الكل.':''}</p>
+    <button class="btn gold small" onclick="saveH2hScores(${cur.round})">حفظ نتائج الجولة ${cur.round}</button>${h2hDraftFor(cur.round)?` <button class="btn ghost small" onclick="clearH2hDraft(${cur.round})">امسح المسودة</button>`:''}`:''}</div>`;
 }
 window.setH2hRound=function(v){h2hRound=parseInt(v,10);render();};
 window.saveH2hScores=async function(round){
   if(!(currentProfile&&currentProfile.claimedParticipant==='رينهو'))return;
   const c=comp(),s=getState(c);const cf=ensureCafcc(s);
   cf.h2hScores=cf.h2hScores||{};
+  const draft=h2hDraftFor(round)||{};
   const sc={};
   c.userData.h2h.participants.forEach(n=>{
     const el=document.getElementById('h2h-'+n);
-    if(el&&el.value!=='')sc[n]=parseInt(el.value,10)||0;
+    const v=el?el.value:(draft[n]??'');
+    if(v!==''&&v!=null)sc[n]=parseInt(v,10)||0;
   });
   cf.h2hScores[round]=sc;saveState(s);
   try{
     const out=await apiFetch('/leagues/cafcc/h2h/scores',{method:'POST',body:{round,scores:sc}});
     if(serverLeague&&out&&out.h2h)serverLeague.h2h=out.h2h;
+    const d=loadH2hDraft();delete d[round];saveH2hDraft(d);
+    h2hRenderDeferred=false;
     toast('اتحفظت نتائج الجولة '+round+' عند الكل');
-  }catch(e){toast('اتحفظت عندك، والسيرفر هيستلمها مع المزامنة');}
+  }catch(e){toast('اتحفظت عندك كمسودة، والسيرفر هيستلمها مع المزامنة');}
   render();
 };
 function leaguesHtmlInner(c,s,myPts){
@@ -3000,7 +3078,7 @@ async function refreshInsights(force,cid){
     if(pl)privateLeaguesCache[cid]=pl.leagues||[];
     scheduleDeadlineAlert(cid,ins);
     if(compId===cid&&['leagues','fixtures','team','points']
-        .includes(tab))render();
+        .includes(tab))backgroundRender();
   }catch(e){}
 }
 function scheduleDeadlineAlert(cid,ins){
