@@ -652,6 +652,28 @@ async function writeH2hScores(round,scores){
         [round,name,+pts,now()]);
   }
 }
+/* Android 4.1 embedded UI ignores /leagues/cafcc h2h entirely: its
+   table and score inputs read only local state cafcc.h2hScores,
+   synced through /me/state. Official results must therefore travel
+   inside every user's cafcc state, or Android shows zeros/'—' while
+   iPhone/web (which read srv.h2h) show them. Server-authoritative:
+   official scores replace whatever the client stored. */
+async function officialH2hScores(){
+  const scores={};
+  for(const row of await dbAll('SELECT round,name,pts FROM h2h_scores')){
+    scores[row.round]=scores[row.round]||{};
+    scores[row.round][row.name]=+row.pts;
+  }
+  return scores;
+}
+async function mergeOfficialH2hIntoState(state){
+  const scores=await officialH2hScores();
+  if(!Object.keys(scores).length)return state;
+  const out=(state&&typeof state==='object')?state:{};
+  out.cafcc=(out.cafcc&&typeof out.cafcc==='object')?out.cafcc:{};
+  out.cafcc.h2hScores=scores;
+  return out;
+}
 /* ---------- owner's manual Confederation stats (server-driven) ----------
    The non-live scoring items (defensive contributions: recoveries /
    duels, shots, dribbles, pass 90%, rating rank, penalty conceded,
@@ -1567,8 +1589,8 @@ async function recomputeCafccLeague(force,liveOverride){
   if(cafccRecomputing&&!liveOverride)return cafccRecomputing;
   const run=(async()=>{
     const seeds=await dbAll(
-      'SELECT name,pts,claimed_by FROM seed_people WHERE claimed_by IS NOT NULL');
-    if(!seeds.length)return {updated:0,skipped:'no-claimed'};
+      'SELECT name,pts,claimed_by FROM seed_people');
+    if(!seeds.length)return {updated:0,skipped:'no-seeds'};
     const states=new Map();
     for(const r of await dbAll(
       "SELECT user_id,state,updated_at FROM states WHERE comp_id='cafcc'"))
@@ -1620,6 +1642,20 @@ async function recomputeCafccLeague(force,liveOverride){
       'SELECT name FROM h2h_manual WHERE round=?',[round])).map(r=>r.name));
     const afterDeadline=!!(window&&Date.now()>window.deadline);
     for(const seed of seeds){
+      if(!seed.claimed_by){
+        /* Automatic H2H every round (owner 2026-12-22): an unclaimed
+           participant has no squad, so once the deadline closes his
+           round points are 0 and his fixture completes itself —
+           no manual entry. Before the deadline nothing is written,
+           so fixtures never show a premature 0-0. A manual owner
+           correction is never overwritten. */
+        if(afterDeadline&&!manualH2h.has(seed.name))
+          await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
+            VALUES(?,?,0,?) ON CONFLICT(round,name) DO UPDATE SET
+            pts=0,updated_at=excluded.updated_at`,
+            [round,seed.name,now()]);
+        continue;
+      }
       const stored=states.get(seed.claimed_by);
       const fallback=cafccSnapshotFromState(stored?stored.state:'{}');
       const lock=await cafccLockSnapshot(seed.claimed_by,round,window,
@@ -1673,16 +1709,55 @@ async function recomputeCafccLeague(force,liveOverride){
         total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
         updated_at=excluded.updated_at`,
         [seed.claimed_by,total,round,gwPoints,now()]);
-      if(!manualH2h.has(seed.name))
+      /* Fixture points only exist once the deadline closes; writing
+         pre-deadline zeros would show every fixture as played 0-0. */
+      if(afterDeadline&&!manualH2h.has(seed.name))
       await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
         VALUES(?,?,?,?) ON CONFLICT(round,name) DO UPDATE SET
         pts=excluded.pts,updated_at=excluded.updated_at`,
         [round,seed.name,gwPoints,now()]);
       updated++;
     }
+    /* Automatic H2H finalization of the previous round: the owner's
+       extra points for a finished round can arrive after the feed's
+       currentRound has advanced, and the loop above only scores the
+       current round. Re-derive the previous round's fixture points
+       from its deadline locks + live/manual player points so the
+       table updates itself with no manual entry. Guarded: only when
+       the feed still carries that round's finished matches and
+       player rows, so a feed that drops old rounds can never zero
+       a settled table. Manual owner corrections stay protected. */
+    let finalizedPrev=0;
+    const prevRound=round-1;
+    if(prevRound>=3){
+      const prevWindow=cafccRoundWindow(live,prevRound);
+      const prevHasPlayers=(live.players||[]).some(fp=>fp.rounds&&fp.rounds[prevRound]);
+      if(prevWindow&&prevWindow.allPost&&prevHasPlayers){
+        const prevManual=new Set((await dbAll(
+          'SELECT name FROM h2h_manual WHERE round=?',[prevRound])).map(r=>r.name));
+        for(const seed of seeds){
+          if(prevManual.has(seed.name))continue;
+          let pts=0;
+          if(seed.claimed_by){
+            const lockRow=await dbGet(
+              'SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=?',
+              [seed.claimed_by,prevRound]);
+            const snap=lockRow?cafccParseSnapshot(lockRow.snapshot):null;
+            if(snap&&snap.squad.length>=11)
+              pts=(await cafccSquadRoundTotal(
+                seed.claimed_by,snap,prevRound,live)).total;
+          }
+          await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(round,name) DO UPDATE SET
+            pts=excluded.pts,updated_at=excluded.updated_at`,
+            [prevRound,seed.name,pts,now()]);
+          finalizedPrev++;
+        }
+      }
+    }
     cafccRecomputeAt=Date.now();cafccRecomputeKey=key;
     if(updated||corrected)broadcast('people',{compId:'cafcc'});
-    return {updated,corrected,repairedLocks,noPreDeadline,round,
+    return {updated,corrected,repairedLocks,noPreDeadline,finalizedPrev,round,
       deadline:window?window.deadline:null,locked:afterDeadline,
       nextRound:afterDeadline?round+1:round};
   })();
@@ -3020,6 +3095,23 @@ const server=http.createServer(async(req,res)=>{
       for(const r of await dbAll('SELECT * FROM states WHERE user_id=?',[user.id])){
         try{states[r.comp_id]={state:JSON.parse(r.state),updatedAt:r.updated_at};}catch(e){}
       }
+      /* Inject official H2H into the cafcc state Android 4.1 reads.
+         updatedAt must be now(): the client's pullSync only accepts
+         a remote state newer than its local sync meta, and any local
+         save (even the startup snapshot) stamps meta=now, which
+         would otherwise reject the official scores forever. The
+         stored state is the user's own last synced state (PUT below
+         keeps official scores merged into it), so accepting it is
+         the normal sync, not a reset. */
+      try{
+        const scores=await officialH2hScores();
+        if(Object.keys(scores).length){
+          const cur=states.cafcc||{state:{},updatedAt:0};
+          cur.state=await mergeOfficialH2hIntoState(cur.state);
+          cur.updatedAt=Math.max(now(),cur.updatedAt||0);
+          states.cafcc=cur;
+        }
+      }catch(e){console.error('h2h state inject failed',e);}
       return send(res,200,{states});
     }
     const sm=/^\/me\/state\/(.+)$/.exec(p);
@@ -3140,6 +3232,13 @@ const server=http.createServer(async(req,res)=>{
           if(cafccInfo.changed){stateToStore=cafccInfo.state;
             updatedAt=Math.max(updatedAt,now());}
         }catch(e){console.error('cafcc state record failed',e);}
+        /* Keep official H2H merged into the stored state so a later
+           pullSync (which overwrites local state) can never drop the
+           results Android 4.1 displays from cafcc.h2hScores. Runs
+           after the owner gate above, so an owner's just-saved round
+           is included and a non-owner's entry is already stripped. */
+        try{stateToStore=await mergeOfficialH2hIntoState(stateToStore);}
+        catch(e){console.error('h2h state merge failed',e);}
       }
       const cur=await dbGet('SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
         [user.id,compId]);
