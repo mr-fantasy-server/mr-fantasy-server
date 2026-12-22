@@ -1621,6 +1621,17 @@ function loadChallengeStore(cur){
   store.week=remapWeek(store.week);
   store.history=Object.fromEntries(Object.entries(store.history).map(([k,v])=>[remapWeek(k),v]));
   store.picks=Array.isArray(store.picks)?store.picks:[];
+  /* Owner reset 2026-12-22: challenge weeks before Cross King
+     (2026-12-25) are void (multiplier fault). Drop their history and
+     picks locally too, so this device never re-uploads old points.
+     Picks already made for 2026-12-25 or later are kept. */
+  const RESET_BEFORE='2026-12-25';
+  store.history=Object.fromEntries(Object.entries(store.history)
+    .filter(([k])=>!(k<RESET_BEFORE)));
+  if(store.week&&store.week<RESET_BEFORE){store.week='';store.picks=[];}
+  if(store.lastWeek&&store.lastWeek<RESET_BEFORE){
+    delete store.lastWeek;delete store.lastPicks;}
+  store.resetEpoch=RESET_BEFORE;
   return store;
 }
 function saveChallengeStore(store){
