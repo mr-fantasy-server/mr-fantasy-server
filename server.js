@@ -23,6 +23,14 @@ try{challengesCrosses=require('./challenges-crosses');}catch(e){
   console.error('challenges crosses module missing',e.message);}
 const {createChallengeScorer,CHALLENGE_RESET_BEFORE,challengeWeekVoid,
   sanitizeChallengeStore}=require('./challenges-server');
+/* Confederation points rules for every league (league-scoring.js):
+   points only, activation at each league's first round after
+   2026-12-22, Confederation itself untouched. Server recomputes
+   league standings so Android 3.9 reads correct totals; its local
+   cards wait for the bundled APK update. */
+let leagueScoring=null;
+try{leagueScoring=require('./league-scoring');}catch(e){
+  console.error('league scoring module missing',e.message);}
 const challengeCrossesEnabled=()=>
   process.env.CHALLENGE_CROSSES_ENABLED==='1';
 
@@ -37,7 +45,7 @@ CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT UNIQUE NOT NULL, name TEXT NOT NULL DEFAULT '',
   avatar TEXT NOT NULL DEFAULT '', pw_hash TEXT NOT NULL,
-  created_at INTEGER NOT NULL);
+  recovery_code_hash TEXT, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
@@ -83,7 +91,7 @@ CREATE TABLE IF NOT EXISTS users(
   id SERIAL PRIMARY KEY,
   email TEXT UNIQUE NOT NULL, name TEXT NOT NULL DEFAULT '',
   avatar TEXT NOT NULL DEFAULT '', pw_hash TEXT NOT NULL,
-  created_at DOUBLE PRECISION NOT NULL);
+  recovery_code_hash TEXT, created_at DOUBLE PRECISION NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
   created_at DOUBLE PRECISION NOT NULL, expires_at DOUBLE PRECISION NOT NULL);
@@ -238,6 +246,34 @@ async function initDb(){
     sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS seed_people_claimed_by_unique
       ON seed_people(claimed_by) WHERE claimed_by IS NOT NULL`);
   }
+  if(USE_PG){
+    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT');
+  }else{
+    const ucols=(await dbAll('PRAGMA table_info(users)')).map(r=>r.name);
+    if(!ucols.includes('recovery_code_hash'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN recovery_code_hash TEXT');
+  }
+  /* Owner-ordered one-time cleanup (2026-12-22): delete the «حساب تجربة»
+     test account only. Guarded three ways: exact display name, not
+     linked to any seeded Confederation row, and a marker so it can
+     never run again against a future real account with that name.
+     Dependent rows go first; every other account is untouched. */
+  const testDelKey='delete_test_account_2026-12-22';
+  if(!await dbGet('SELECT value FROM app_meta WHERE key=?',[testDelKey])){
+    const testUsers=await dbAll(`SELECT u.id,u.email FROM users u
+      WHERE u.name='حساب تجربة'
+        AND NOT EXISTS (SELECT 1 FROM seed_people sp WHERE sp.claimed_by=u.id)`);
+    for(const tu of testUsers){
+      for(const t of ['sessions','states','points','challenge_scores',
+          'cafcc_history','cafcc_locks'])
+        await dbRun(`DELETE FROM ${t} WHERE user_id=?`,[tu.id]);
+      await dbRun('DELETE FROM reset_codes WHERE email=?',[tu.email]);
+      await dbRun('DELETE FROM users WHERE id=? AND name=?',
+        [tu.id,'حساب تجربة']);
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[testDelKey,'done',Date.now()]);
+  }
   for(const [oldName,newName] of PARTICIPANT_RENAMES){
     const oldRow=await dbGet('SELECT * FROM seed_people WHERE name=?',[oldName]);
     if(oldRow){
@@ -289,6 +325,60 @@ async function initDb(){
     await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO NOTHING`,[resetKey,'done',Date.now()]);
   }
+  /* Owner correction 2026-12-22 (once only, marker-guarded): سند
+     الرابطي never activated his group triple, yet it was counted in
+     the round-3 lock — our error, not a pending decision. Remove the
+     triple from his round-3 lock and from every recorded snapshot
+     (so lock repair can never restore it), and refund it in his
+     current state so it stays available for round 4 / the group
+     stage, unconsumed. Squad, captain and every other participant
+     are untouched; points/H2H are rewritten by the normal league
+     recompute on next read, at captain x2 only. */
+  const sanadKey='sanad_triple_round3_correction_2026-12-22';
+  const sanadDone=await dbGet('SELECT value FROM app_meta WHERE key=?',[sanadKey]);
+  if(!sanadDone){
+    const seed=await dbGet(
+      "SELECT claimed_by FROM seed_people WHERE name='سند الرابطي'");
+    const uid=seed&&seed.claimed_by;
+    if(uid){
+      const off=snap=>{
+        const clean=cafccNormalizeSnapshot(snap);
+        clean.tripleGroups={active:false,usesLeft:1};
+        return clean;
+      };
+      const lock=await dbGet(
+        'SELECT snapshot FROM cafcc_locks WHERE user_id=? AND round=3',[uid]);
+      if(lock){
+        const snap=cafccParseSnapshot(lock.snapshot);
+        if(snap)await dbRun(
+          'UPDATE cafcc_locks SET snapshot=?,locked_at=? WHERE user_id=? AND round=3',
+          [JSON.stringify(off(snap)),Date.now(),uid]);
+      }
+      for(const r of await dbAll(
+          'SELECT at,snapshot FROM cafcc_history WHERE user_id=?',[uid])){
+        const snap=cafccParseSnapshot(r.snapshot);
+        if(snap&&(snap.tripleGroups.active||snap.tripleGroups.usesLeft<=0))
+          await dbRun(`UPDATE cafcc_history SET snapshot=?
+            WHERE user_id=? AND at=? AND snapshot=?`,
+            [JSON.stringify(off(snap)),uid,r.at,r.snapshot]);
+      }
+      const stored=await dbGet(
+        "SELECT state FROM states WHERE user_id=? AND comp_id='cafcc'",[uid]);
+      if(stored){
+        let st=null;try{st=JSON.parse(stored.state);}catch(e){}
+        if(st&&typeof st==='object'){
+          st.cafcc=st.cafcc||{};
+          st.cafcc.tripleGroups={...(st.cafcc.tripleGroups||{}),
+            active:false,usesLeft:1};
+          await dbRun(`UPDATE states SET state=?,updated_at=?
+            WHERE user_id=? AND comp_id='cafcc'`,
+            [JSON.stringify(st),Date.now(),uid]);
+        }
+      }
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[sanadKey,'done',Date.now()]);
+  }
 }
 const dbReady=initDb();
 dbReady.catch(e=>console.error('database init failed',e));
@@ -328,6 +418,15 @@ function publicUser(u,claim){
 }
 const normalizeClaimCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^MRF/,'');
 const claimCodeHash=c=>sha('mr-fantasy-claim:'+normalizeClaimCode(c));
+/* Personal recovery code for every account (no email needed): shown
+   once at registration / regeneration, only its hash is stored. This
+   is the free password-recovery path for people outside the 18. */
+const normalizeRecoveryCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const recoveryCodeHash=c=>sha('mr-fantasy-recovery:'+normalizeRecoveryCode(c));
+function makeRecoveryCode(){
+  const part=()=>crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `MRF-REC-${part()}-${part()}-${part()}-${part()}`;
+}
 async function claimForUser(userId){
   return dbGet('SELECT name,pts,claimed_at FROM seed_people WHERE claimed_by=?',[userId]);
 }
@@ -1123,7 +1222,14 @@ function cafccRepairTriple(prev,snap,consumed,upcomingRound){
   for(const k of ['tripleGroups','tripleKO']){
     const c=snap[k];if(!c||c.active||c.usesLeft>0)continue;
     if(consumed&&consumed[k]!=null&&consumed[k]<upcomingRound)continue;
-    if(prev&&!prev[k].active&&prev[k].usesLeft<=0)continue; // already known spent
+    /* Proof of activation is required: only a previous recorded
+       snapshot with the chip actually active shows the participant
+       armed it and confirm-transfers then dropped it. A first-seen
+       spent-but-inactive chip proves nothing — re-arming it invented
+       a triple for a participant who never activated one (سند
+       الرابطي, round 3). Leave it inactive; the save path refunds
+       the use so the chip stays available. */
+    if(!prev||!prev[k].active)continue;
     c.active=true;repaired.push(k);
   }
   return repaired;
@@ -1132,11 +1238,14 @@ function cafccTripleForRound(snap,round,consumed){
   const k=round<=6?'tripleGroups':'tripleKO';
   if(consumed&&consumed[k]!=null&&consumed[k]<round)return null;
   const c=snap&&snap[k];if(!c)return null;
+  /* Only an explicitly active chip in the frozen pre-deadline
+     snapshot counts. A spent-but-inactive chip is not proof of
+     activation: inferring x3 from usesLeft alone counted a triple
+     for سند الرابطي in round 3 that he never activated. A genuinely
+     armed triple lost by confirm-transfers is re-armed at save time
+     by cafccRepairTriple, which requires a previous active snapshot,
+     so it reaches the lock active. */
   if(c.active)return k;
-  /* Pre-fix state with the use spent and no active flag: the lost-triple
-     complaint. Count it for this round (and record it consumed in the
-     lock) instead of leaving the participant without his x3. */
-  if(c.usesLeft<=0)return k;
   return null;
 }
 async function cafccConsumedChips(userId){
@@ -1268,10 +1377,24 @@ async function cafccRecordState(userId,stateObj){
   }
   const consumed=await cafccConsumedChips(userId);
   const repaired=cafccRepairTriple(prev,snap,consumed,upcoming);
-  let raw=stateObj,changed=repaired.length>0;
+  /* A spent-but-inactive triple with no previous active snapshot is
+     unproven (never activated, or an old client state): refund the
+     use in the stored state so the chip remains available for the
+     upcoming round instead of being silently consumed. A chip
+     already consumed in an earlier locked round stays spent. */
+  const refunded=[];
+  for(const k of ['tripleGroups','tripleKO']){
+    const c=snap[k];
+    if(!c||c.active||c.usesLeft>0||repaired.includes(k))continue;
+    if(consumed&&consumed[k]!=null&&consumed[k]<upcoming)continue;
+    if(prev&&prev[k].active)continue;
+    refunded.push(k);
+  }
+  let raw=stateObj,changed=repaired.length>0||refunded.length>0;
   if(changed&&raw&&typeof raw==='object'){
     raw=JSON.parse(JSON.stringify(raw));raw.cafcc=raw.cafcc||{};
     for(const k of repaired)raw.cafcc[k]={...(raw.cafcc[k]||{}),active:true,usesLeft:0};
+    for(const k of refunded)raw.cafcc[k]={...(raw.cafcc[k]||{}),active:false,usesLeft:1};
     Object.assign(snap,cafccSnapshotFromState(raw));
   }
   await dbRun('INSERT INTO cafcc_history(user_id,at,snapshot) VALUES(?,?,?)',
@@ -1280,7 +1403,7 @@ async function cafccRecordState(userId,stateObj){
     [userId,now()-180*86400e3]);
   return {state:raw,changed,locked:afterDeadline,
     scoringRound:window?window.round:null,nextRound:upcoming,
-    lockSource:lock?lock.source:null,repaired};
+    lockSource:lock?lock.source:null,repaired,refunded};
 }
 let cafccRecomputeAt=0,cafccRecomputeKey='',cafccRecomputing=null;
 async function recomputeCafccLeague(force,liveOverride){
@@ -1541,10 +1664,68 @@ async function cafccChallengeStats(){
   }
   return out;
 }
+const leagueScorer=leagueScoring
+  ?leagueScoring.createLeagueScorer({catalog:challengeCatalog}):null;
 const challengeScorer=createChallengeScorer({
   catalog:challengeCatalog,crosses:challengesCrosses,
   crossesEnabled:challengeCrossesEnabled,
+  scoring:leagueScorer,
   getCafccStats:cafccChallengeStats});
+/* ---------- league standings, recomputed on the server ---------- */
+const leagueRecomputeAt={},leagueRecomputing={};
+async function recomputeLeagueUser(compId,userId,scored){
+  if(!leagueScorer||!leagueScorer.isActive(compId))return null;
+  const row=await dbGet(
+    'SELECT state FROM states WHERE user_id=? AND comp_id=?',
+    [userId,compId]);
+  if(!row)return null;
+  let state=null;try{state=JSON.parse(row.state);}catch(e){}
+  if(!state||typeof state!=='object')return null;
+  const pub=publicSquadState(compId,state);
+  const cur=scored||await leagueScorer.currentScoring(compId);
+  const total=leagueScorer.teamTotal(pub,cur.players||{});
+  const existing=await dbGet(
+    'SELECT total,gw FROM points WHERE user_id=? AND comp_id=?',
+    [userId,compId]);
+  if(cur.unresolved&&existing&&+existing.gw===cur.round){
+    /* Source down mid-round: keep the last good published total. */
+    return {total:+existing.total,gwPoints:+existing.total,
+      round:cur.round,unresolved:true,keptLastGood:true};
+  }
+  await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
+    total=excluded.total,gw=excluded.gw,gw_points=excluded.gw_points,
+    updated_at=excluded.updated_at`,
+    [userId,compId,total,cur.round,total,now()]);
+  return {total,gwPoints:total,round:cur.round,
+    unresolved:!!cur.unresolved};
+}
+async function recomputeLeague(compId,force){
+  if(!leagueScorer||!leagueScorer.isActive(compId))
+    return {updated:0,skipped:'not-active'};
+  if(leagueRecomputing[compId])return leagueRecomputing[compId];
+  if(!force&&Date.now()-(leagueRecomputeAt[compId]||0)<45000)
+    return {updated:0,skipped:'cached'};
+  leagueRecomputeAt[compId]=Date.now();
+  leagueRecomputing[compId]=(async()=>{
+    const scored=await leagueScorer.currentScoring(compId);
+    let updated=0;
+    for(const r of await dbAll(
+        'SELECT user_id FROM states WHERE comp_id=?',[compId])){
+      try{if(await recomputeLeagueUser(compId,r.user_id,scored))
+        updated++;}
+      catch(e){console.error('league recompute failed',compId,r.user_id,e);}
+    }
+    return {updated,round:scored.round,unresolved:!!scored.unresolved};
+  })();
+  try{return await leagueRecomputing[compId];}
+  finally{leagueRecomputing[compId]=null;}
+}
+async function recomputeLeagueSafe(compId,force){
+  try{return await recomputeLeague(compId,force);}
+  catch(e){console.error('league recompute failed',compId,e);
+    return {updated:0,error:e.message};}
+}
 let challengesRecomputeAt=0,challengesRecomputing=null;
 async function recomputeChallengeUser(userId){
   const row=await dbGet(
@@ -1645,6 +1826,8 @@ function stateHasPicks(compId,raw){
 async function leaguePeople(compId){
   if(compId==='cafcc')await recomputeCafccSafe(false);
   if(compId==='challenges')await recomputeChallengesSafe(false);
+  if(leagueScorer&&leagueScorer.ACTIVATION[compId])
+    await recomputeLeagueSafe(compId,false);
   const users=await dbAll(`SELECT u.id,u.name,u.avatar,u.email,
       COALESCE(p.total,0) AS total,p.gw,p.gw_points,p.updated_at
     FROM users u LEFT JOIN points p ON p.user_id=u.id AND p.comp_id=?`,[compId]);
@@ -1756,6 +1939,21 @@ async function participantSquad(compId,key){
       if(out){squad.history=out.history;squad.challengeDetail=out.detail;
         person.pts=out.total;person.gwPoints=out.weekPoints;}
     }catch(e){console.error('challenge participant recompute failed',e);}
+  }
+  if(squad&&leagueScorer&&leagueScorer.isActive(compId)){
+    /* Per-player server points for clients that can render them
+       (PWA); Android 3.9 ignores the extra fields and reads the
+       corrected person.pts. */
+    try{
+      const cur=await leagueScorer.currentScoring(compId);
+      squad.playerPoints={};
+      for(const id of squad.squad||[]){
+        const row=(cur.players||{})[id];
+        squad.playerPoints[id]=row?row.points:0;
+      }
+      person.gwPoints=leagueScorer.teamTotal(squad,cur.players||{});
+      person.pts=person.gwPoints;
+    }catch(e){console.error('league participant scoring failed',e);}
   }
   const has=squad&&(compId==='challenges'?squad.picks.length>0:squad.squad.length>0);
   return {person,squad:has?squad:null,
@@ -1960,8 +2158,9 @@ const server=http.createServer(async(req,res)=>{
       if(avatar===null)return send(res,400,{error:'الصورة كبيرة أو صيغتها مش مدعومة (PNG/JPG/WebP لحد ~300KB)'});
       if(await dbGet('SELECT id FROM users WHERE email=?',[email]))
         return send(res,409,{error:'الإيميل ده مسجل قبل كده، سجل دخول بدل إنشاء حساب'});
-      const ins=await dbRun('INSERT INTO users(email,name,avatar,pw_hash,created_at) VALUES(?,?,?,?,?) RETURNING id',
-        [email,name,avatar,hashPassword(b.password),now()]);
+      const recoveryCode=makeRecoveryCode();
+      const ins=await dbRun('INSERT INTO users(email,name,avatar,pw_hash,recovery_code_hash,created_at) VALUES(?,?,?,?,?,?) RETURNING id',
+        [email,name,avatar,hashPassword(b.password),recoveryCodeHash(recoveryCode),now()]);
       let user=await dbGet('SELECT * FROM users WHERE id=?',[ins.rows[0].id]);
       let claim=null;
       if(b.claimCode){
@@ -1978,7 +2177,7 @@ const server=http.createServer(async(req,res)=>{
         user=claimed.user;claim=claimed.claim;
       }
       broadcast('people',{compId:'cafcc'});
-      return send(res,200,{token:await makeSession(user.id),user:publicUser(user,claim),claim});
+      return send(res,200,{token:await makeSession(user.id),user:publicUser(user,claim),claim,recoveryCode});
     }
     if(p==='/auth/login'&&req.method==='POST'){
       const b=await readBody(req);
@@ -2031,6 +2230,30 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,{token:await makeSession(user.id),user:await publicUserWithClaim(user)});
     }
 
+    /* Password recovery with the personal recovery code shown once at
+       registration. Works for everyone, no email service needed. */
+    if(p==='/auth/reset-recovery'&&req.method==='POST'){
+      const b=await readBody(req);
+      const email=String(b.email||'').trim().toLowerCase();
+      if(rateLimited('reset-recovery:'+req.socket.remoteAddress+':'+email))
+        return send(res,429,{error:'محاولات كتير، استنى شوية وحاول تاني'});
+      const prob=passwordProblem(b.password||'');
+      if(prob)return send(res,400,{error:prob});
+      if(!normalizeRecoveryCode(b.code||b.recoveryCode))
+        return send(res,400,{error:'اكتب كود الاستعادة بتاعك'});
+      const user=await dbGet('SELECT * FROM users WHERE email=?',[email]);
+      if(!user||!user.recovery_code_hash||
+          !secretEqual(recoveryCodeHash(b.code||b.recoveryCode),user.recovery_code_hash))
+        return send(res,403,{error:'كود الاستعادة مش مربوط بالحساب ده. اتأكد من الإيميل والكود، أو كلم صاحب الدوري'});
+      const recoveryCode=makeRecoveryCode();
+      await dbRun('UPDATE users SET pw_hash=?,recovery_code_hash=? WHERE id=?',
+        [hashPassword(b.password),recoveryCodeHash(recoveryCode),user.id]);
+      await dbRun('DELETE FROM reset_codes WHERE email=?',[email]);
+      await dbRun('DELETE FROM sessions WHERE user_id=?',[user.id]);
+      const fresh=await dbGet('SELECT * FROM users WHERE id=?',[user.id]);
+      return send(res,200,{token:await makeSession(user.id),
+        user:await publicUserWithClaim(fresh),recoveryCode});
+    }
     /* Password recovery without email: a Confederation participant can set
        a new password with their private claim code, even after it was used
        to link the account — but only if that code's row is claimed by the
@@ -2062,6 +2285,33 @@ const server=http.createServer(async(req,res)=>{
       const m=/^Bearer\s+(.+)$/.exec(req.headers.authorization||'');
       if(m)await dbRun('DELETE FROM sessions WHERE token_hash=?',[sha(m[1])]);
       return send(res,200,{ok:true});
+    }
+    if(p==='/me/recovery-code'&&req.method==='POST'){
+      const b=await readBody(req);
+      if(!verifyPassword(b.password||'',user.pw_hash))
+        return send(res,401,{error:'اكتب باسوردك الحالي عشان تعمل كود استعادة جديد'});
+      const recoveryCode=makeRecoveryCode();
+      await dbRun('UPDATE users SET recovery_code_hash=? WHERE id=?',
+        [recoveryCodeHash(recoveryCode),user.id]);
+      return send(res,200,{ok:true,recoveryCode});
+    }
+    /* Owner-issued reset code: the league owner generates a one-hour
+       6-digit code for a locked-out person and sends it privately
+       (e.g. WhatsApp). The person uses the existing reset screen.
+       Owner auth only; the code is never shown to anyone else. */
+    if(p==='/admin/reset-code'&&req.method==='POST'){
+      if(!(await isAdminRequest(req)))
+        return send(res,403,{error:'لصاحب الدوري بس'});
+      const b=await readBody(req);
+      const email=String(b.email||'').trim().toLowerCase();
+      const target=await dbGet('SELECT id,name FROM users WHERE email=?',[email]);
+      if(!target)return send(res,404,{error:'مفيش حساب بالإيميل ده'});
+      const code=String(crypto.randomInt(0,1000000)).padStart(6,'0');
+      await dbRun(`INSERT INTO reset_codes(email,code_hash,expires_at,attempts)
+        VALUES(?,?,?,0) ON CONFLICT(email) DO UPDATE SET
+        code_hash=excluded.code_hash,expires_at=excluded.expires_at,attempts=0`,
+        [email,sha(email+':'+code),now()+60*60000]);
+      return send(res,200,{ok:true,email,name:target.name,code,expiresInMinutes:60});
     }
     if(p==='/me/claim'&&req.method==='POST'){
       const b=await readBody(req);
@@ -2120,6 +2370,8 @@ const server=http.createServer(async(req,res)=>{
       }
       if(compId==='cafcc')await recomputeCafccSafe(true);
       if(compId==='challenges')await recomputeChallengesSafe(true);
+      if(leagueScorer&&leagueScorer.isActive(compId))
+        await recomputeLeagueSafe(compId,true);
       broadcast('state',{userId:user.id,compId});
       return send(res,200,{ok:true,
         repaired:!!(cafccInfo&&cafccInfo.changed),
@@ -2173,6 +2425,19 @@ const server=http.createServer(async(req,res)=>{
           return send(res,200,{ok:true,total:serverTotal,league});
         }
       }
+      if(leagueScorer&&leagueScorer.isActive(compId)){
+        /* Confederation rules, server-computed: the embedded Android
+           UI still sends its old local total; it must never overwrite
+           the official standings. */
+        const out=await recomputeLeagueUser(compId,user.id)
+          .catch(e=>{console.error('league points recompute failed',e);
+            return null;});
+        if(out){
+          broadcast('people',{compId});
+          return send(res,200,{ok:true,total:out.total,
+            gwPoints:out.gwPoints,serverComputed:true});
+        }
+      }
       if(compId==='cafcc'){
         const claim=await claimForUser(user.id);
         if(claim){
@@ -2212,6 +2477,20 @@ const server=http.createServer(async(req,res)=>{
       }catch(e){
         return send(res,200,{ok:true,enabled:true,crosses:null,
           error:'crosses source unavailable'});
+      }
+    }
+    const scm=/^\/scoring\/([^/]+)\/current$/.exec(p);
+    if(scm&&req.method==='GET'){
+      const compId=decodeURIComponent(scm[1]).slice(0,40);
+      if(!leagueScorer||!leagueScorer.ACTIVATION[compId])
+        return send(res,404,{error:'الدوري ده مش موجود'});
+      try{
+        const cur=await leagueScorer.currentScoring(compId);
+        const {fixtures,...rest}=cur;
+        return send(res,200,{ok:true,...rest,updatedAt:now()});
+      }catch(e){
+        return send(res,200,{ok:false,comp:compId,players:{},
+          unresolved:true,error:'scoring source unavailable'});
       }
     }
     const pm=/^\/leagues\/([^/]+)\/people\/(.+)\/squad$/.exec(p);
@@ -2255,4 +2534,4 @@ if(require.main===module){
     console.log(`Mr. Fantasy server on :${PORT} db=${USE_PG?'postgres (DATABASE_URL)':DB_PATH}`)))
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
-module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
+module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};

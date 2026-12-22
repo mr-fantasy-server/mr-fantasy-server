@@ -122,6 +122,10 @@
     {
       "source": "/challenges/:path*",
       "destination": "/api/index.js"
+    },
+    {
+      "source": "/scoring/:path*",
+      "destination": "/api/index.js"
     }
   ]
 }

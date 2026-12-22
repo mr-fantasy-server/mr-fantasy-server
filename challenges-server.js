@@ -145,7 +145,21 @@ function createChallengeScorer(deps){
     if(!cc||!p){out.unresolved=true;return out;}
     const{start,end}=challengeWindow(ch);
     try{
-      if(cc.id==='cafcc'){
+      if(cc.id!=='cafcc'&&deps.scoring&&ch.date>='2026-12-25'){
+        /* Confederation points rules for every league: challenge
+           base points switch with the 2026-12-25 week; the running
+           2026-12-18 week keeps its old base so its published
+           standings do not change mid-week. */
+        const scored=await deps.scoring.scoreWindow(
+          cc.id,start.toISOString(),end.toISOString());
+        const row=(scored.players||{})[p.id];
+        if(row){out.base=row.points;out.goals=row.goals||0;
+          out.assists=row.assists||0;out.subOn=!!row.subOn;
+          out.crosses=row.crosses==null?null:row.crosses;}
+        if(scored.unresolved)out.unresolved=true;
+        if(ch.event==='crosses3'&&out.crosses==null)
+          out.crosses=await crossesFor(ch,cc,p);
+      }else if(cc.id==='cafcc'){
         const stats=deps.getCafccStats?await deps.getCafccStats():new Map();
         const st=stats.get(String(p.id));
         if(st){out.base=st.base||0;out.goals=st.goals||0;
