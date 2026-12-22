@@ -129,6 +129,10 @@ CREATE TABLE IF NOT EXISTS transfer_events(
   round_key TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS transfer_events_comp_round
   ON transfer_events(comp_id,round_key);
+CREATE TABLE IF NOT EXISTS participant_round_snapshots(
+  user_id INTEGER NOT NULL, comp_id TEXT NOT NULL, round_key TEXT NOT NULL,
+  snapshot TEXT NOT NULL, points REAL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id,comp_id,round_key));
 `;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
@@ -198,6 +202,10 @@ CREATE TABLE IF NOT EXISTS transfer_events(
   round_key TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL);
 CREATE INDEX IF NOT EXISTS transfer_events_comp_round
   ON transfer_events(comp_id,round_key);
+CREATE TABLE IF NOT EXISTS participant_round_snapshots(
+  user_id INTEGER NOT NULL, comp_id TEXT NOT NULL, round_key TEXT NOT NULL,
+  snapshot TEXT NOT NULL, points REAL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id,comp_id,round_key));
 `;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد Rm',200],['بيجا',187],['محمد الكريوي',180],
@@ -1835,6 +1843,7 @@ async function recomputeLeagueUser(compId,userId,scored){
     [userId,compId,total,cur.round,total,now()]);
   /* Cumulative overall for the global ranking: one row per round,
      overwritten live, summed for «أعلى واحد في العموم». */
+  await recordRoundSnapshot(userId,compId,cur.round,pub,total);
   await dbRun(`INSERT INTO league_round_scores(user_id,comp_id,round,points,updated_at)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id,comp_id,round) DO UPDATE SET
     points=excluded.points,updated_at=excluded.updated_at`,
@@ -1899,13 +1908,15 @@ async function recomputeChallengeUser(userId,compId='challenges'){
   if(out.unresolved&&existing){
     return {...out,total:+existing.total,keptLastGood:true};
   }
-  if(out.detail&&!out.detail.unresolved)
+  if(out.detail&&!out.detail.unresolved){
+    await recordRoundSnapshot(userId,compId,out.detail.week,
+      publicSquadState(compId,store),out.detail.total);
     await dbRun(`INSERT INTO challenge_scores(user_id,week,points,detail,updated_at)
       VALUES(?,?,?,?,?) ON CONFLICT(user_id,week) DO UPDATE SET
       points=excluded.points,detail=excluded.detail,
       updated_at=excluded.updated_at`,
       [userId,(section?section+':':'')+out.detail.week,out.detail.total,
-       JSON.stringify(out.detail),now()]);
+       JSON.stringify(out.detail),now()]);}
   const gw=challengeScorer.currentChallenge().idx+1;
   await dbRun(`INSERT INTO points(user_id,comp_id,total,gw,gw_points,updated_at)
     VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id) DO UPDATE SET
@@ -2128,6 +2139,192 @@ async function cafccRoundHighest(){
   return {highest:sum.highest,highestOverall:overall.highest,
     average:withRound.length?sum.average:0,people};
 }
+
+/* ---------- participant round history (owner request 2026-12-22) ----------
+   Tapping a participant must show the PREVIOUS round's frozen squad
+   and points, not only the next-round team being prepared. Cafcc
+   rounds come from cafcc_locks; other leagues/challenges snapshot
+   the public squad per round from now on (league_round_scores /
+   challenge_scores already hold the totals). Rounds are labelled
+   previous/current/next and a next-round squad never carries the
+   previous round's points. */
+async function recordRoundSnapshot(userId,compId,roundKey,snapshot,points){
+  try{await dbRun(`INSERT INTO participant_round_snapshots
+    (user_id,comp_id,round_key,snapshot,points,updated_at)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,comp_id,round_key) DO UPDATE SET
+    snapshot=excluded.snapshot,points=excluded.points,
+    updated_at=excluded.updated_at`,
+    [userId,compId,String(roundKey),JSON.stringify(snapshot),
+     points==null?null:+points,now()]);}catch(e){}
+}
+function cafccRoundPlayerPoints(live,round){
+  const byId=new Map(CAFCC_CATALOG.map(pl=>[pl.id,pl]));
+  const pts=new Map(),mins=new Map(),score=new Map(),teamPost=new Set();
+  for(const fp of live.players||[]){
+    const teamId=CAFCC_TEAMS[cafccNorm(fp.teamName)]||null;
+    const target=cafccNorm(fp.name);let best=null,bestScore=0;
+    for(const pl of CAFCC_CATALOG){
+      if(teamId&&pl.team!==teamId)continue;
+      const sc=cafccNameScore(cafccNorm(pl.latin),target);
+      if(sc>bestScore){bestScore=sc;best=pl;}
+    }
+    if(!best||bestScore<70||bestScore<=(score.get(best.id)||0))continue;
+    score.set(best.id,bestScore);
+    const st=(fp.rounds||{})[round];
+    pts.set(best.id,st?cafccMatchPoints(best.pos,st):0);
+    mins.set(best.id,st?(st.minutes||0):0);
+  }
+  for(const m of live.matches||[]){
+    if(m.round!=null&&+m.round!==round)continue;
+    if(m.state!=='post')continue;
+    for(const nm of [m.home,m.away]){
+      const tid=CAFCC_TEAMS[cafccNorm(nm)];if(tid)teamPost.add(tid);
+    }
+  }
+  return {byId,pts,mins,teamPost};
+}
+async function cafccSquadRoundTotal(userId,snap,round,live){
+  const {byId,pts,mins,teamPost}=cafccRoundPlayerPoints(live,round);
+  const squad=(snap.squad||[]).filter(id=>byId.has(id));
+  const xi=(snap.xi||[]).filter(id=>byId.has(id));
+  const bench=(snap.bench||[]).filter(id=>byId.has(id));
+  const consumed=await cafccConsumedChips(userId);
+  const triple=cafccTripleForRound(snap,round,consumed);
+  let effCap=xi.includes(snap.captain)?snap.captain
+    :(xi.includes(snap.vice)?snap.vice:null);
+  if(effCap&&effCap===snap.captain&&xi.includes(snap.vice)
+      &&snap.vice!==snap.captain){
+    if(teamPost.has(byId.get(effCap).team)&&(mins.get(effCap)||0)===0)
+      effCap=snap.vice;
+  }
+  const mult=triple?3:2,ptsOf=id=>pts.get(id)||0;
+  const total=squad.length<11?0:(xi.length>=11
+    ?xi.reduce((a,id)=>a+ptsOf(id),0)
+      +Math.ceil(bench.reduce((a,id)=>a+ptsOf(id),0)/2)
+      +(effCap?ptsOf(effCap)*(mult-1):0)
+    :squad.reduce((a,id)=>a+ptsOf(id),0));
+  const playerPoints={};for(const id of squad)playerPoints[id]=ptsOf(id);
+  return {total,playerPoints,captainMultiplier:mult,triple:!!triple,
+    effectiveCaptain:effCap};
+}
+function roundSquadView(compId,snap){
+  const base=publicSquadState(compId,'{}')||{};
+  return {...base,squad:snap.squad||[],xi:snap.xi||[],bench:snap.bench||[],
+    captain:snap.captain||null,vice:snap.vice||null,
+    cafcc:{tripleGroups:{active:!!(snap.tripleGroups&&snap.tripleGroups.active)},
+      tripleKO:{active:!!(snap.tripleKO&&snap.tripleKO.active)},
+      wildcard:{active:!!(snap.wildcard&&snap.wildcard.active)},
+      addition:{active:!!(snap.addition&&snap.addition.active)}}};
+}
+async function participantRounds(compId,userId,person,currentSquad){
+  const rounds=[];
+  if(compId==='cafcc'){
+    let live=null,scoring=null,window=null;
+    try{live=mergeCafccManual(await cafccLive.getLive(),
+      await cafccManualData());scoring=+live.currentRound||3;
+      window=cafccRoundWindow(live,scoring);}catch(e){}
+    const locks=await dbAll(`SELECT round,snapshot FROM cafcc_locks
+      WHERE user_id=? ORDER BY round`,[userId]);
+    for(const l of locks){
+      const snap=cafccParseSnapshot(l.snapshot);
+      if(!snap||!snap.squad.length)continue;
+      const calc=live?await cafccSquadRoundTotal(userId,snap,+l.round,live)
+        :{total:null,playerPoints:{},captainMultiplier:2};
+      const view=roundSquadView(compId,snap);
+      view.playerPoints=calc.playerPoints;
+      view.captainMultiplier=calc.captainMultiplier;
+      rounds.push({round:+l.round,
+        label:+l.round<scoring?'previous':(+l.round===scoring?'current':'next'),
+        squad:view,total:calc.total});
+    }
+    /* Next round: the team being prepared, labelled, no points. */
+    const row=await dbGet("SELECT state FROM states WHERE user_id=? AND comp_id='cafcc'",[userId]);
+    const cur=row?cafccSnapshotFromState(row.state):null;
+    const nextRound=scoring?(window&&Date.now()>window.deadline?scoring+1:scoring):null;
+    if(cur&&cur.squad.length&&nextRound
+        &&!rounds.some(r=>r.round===nextRound&&r.label!=='previous')){
+      const view=roundSquadView(compId,cur);
+      rounds.push({round:nextRound,
+        label:nextRound>scoring?'next':'current',squad:view,total:null});
+    }
+    rounds.sort((a,b)=>a.round-b.round);
+    return rounds;
+  }
+  if(isChallengeCompId(compId)){
+    const section=challengeSectionOf(compId);
+    const snaps=await dbAll(`SELECT round_key,snapshot,points
+      FROM participant_round_snapshots WHERE user_id=? AND comp_id=?
+      ORDER BY round_key`,[userId,compId]);
+    const curWeek=currentSquad&&currentSquad.week;
+    for(const r of snaps){
+      let snap=null;try{snap=JSON.parse(r.snapshot);}catch(e){}
+      if(!snap)continue;
+      rounds.push({round:r.round_key,
+        label:r.round_key===curWeek?'current':'previous',
+        squad:snap,total:r.points==null?null:+r.points});
+    }
+    if(currentSquad&&curWeek&&!rounds.some(r=>r.round===curWeek))
+      rounds.push({round:curWeek,label:'current',squad:currentSquad,
+        total:person?person.gwPoints:null});
+    /* Past week totals without stored picks: total only, no squad
+       invented. */
+    const hist=(currentSquad&&currentSquad.history)||{};
+    for(const [wk,pts] of Object.entries(hist)){
+      if(wk===curWeek||rounds.some(r=>r.round===wk))continue;
+      rounds.push({round:wk,label:'previous',squad:null,total:+pts});
+    }
+    rounds.sort((a,b)=>String(a.round).localeCompare(String(b.round)));
+    return rounds;
+  }
+  const win=leaguePhase(compId);
+  const scores=await dbAll(`SELECT round,points FROM league_round_scores
+    WHERE user_id=? AND comp_id=? ORDER BY round`,[userId,compId]);
+  const snaps=new Map();
+  for(const r of await dbAll(`SELECT round_key,snapshot,points
+      FROM participant_round_snapshots WHERE user_id=? AND comp_id=?`,
+      [userId,compId])){
+    try{snaps.set(String(r.round_key),JSON.parse(r.snapshot));}catch(e){}
+  }
+  const liveRound=win&&win.phase==='live'?win.round:null;
+  for(const sc of scores){
+    const snap=snaps.get(String(sc.round))||null;
+    rounds.push({round:+sc.round,
+      label:+sc.round===liveRound?'current':'previous',
+      squad:snap,total:+sc.points});
+  }
+  if(currentSquad){
+    if(liveRound&&!rounds.some(r=>r.round===liveRound))
+      rounds.push({round:liveRound,label:'current',squad:currentSquad,
+        total:person?person.gwPoints:null});
+    else if(!liveRound){
+      const nextRound=win?(win.phase==='before'?win.round:win.round+1):null;
+      if(nextRound)rounds.push({round:nextRound,label:'next',
+        squad:currentSquad,total:null});
+    }
+  }
+  rounds.sort((a,b)=>a.round-b.round);
+  return rounds;
+}
+/* Official Confederation round points for every participant, for
+   the owner to read in chat (names + points only). */
+async function cafccRoundParticipantPoints(round){
+  await recomputeCafccSafe(true);
+  const out=[];
+  for(const seed of await dbAll('SELECT name,pts,claimed_by FROM seed_people ORDER BY pts DESC')){
+    if(!seed.claimed_by){out.push({name:seed.name,claimed:false,
+      basePts:+seed.pts,roundPoints:null,total:+seed.pts});continue;}
+    const pts=await dbGet(`SELECT total,gw,gw_points FROM points
+      WHERE user_id=? AND comp_id='cafcc'`,[seed.claimed_by]);
+    const h2h=await dbGet('SELECT pts FROM h2h_scores WHERE round=? AND name=?',
+      [round,seed.name]);
+    out.push({name:seed.name,claimed:true,basePts:+seed.pts,
+      roundPoints:pts&&+pts.gw===round?+pts.gw_points
+        :(h2h?+h2h.pts:null),
+      total:pts?+pts.total:+seed.pts});
+  }
+  out.sort((a,b)=>(b.roundPoints??-1)-(a.roundPoints??-1));
+  return out;
+}
 /* One participant's public squad/picks + points, for tapping any name
    in any league (cafcc classic/H2H, every other competition's server
    standings, and the challenges standings). Auth required like the
@@ -2229,7 +2426,8 @@ async function participantSquad(compId,key){
     }catch(e){console.error('league participant scoring failed',e);}
   }
   const has=squad&&(isChallengeCompId(compId)?squad.picks.length>0:squad.squad.length>0);
-  return {person,squad:has?squad:null,
+  let rounds=[];try{rounds=await participantRounds(compId,userId,person,squad);}catch(e){console.error('participant rounds failed',e);}
+  return {person,squad:has?squad:null,rounds,
     reason:has?null:(reasonOverride||'no-squad'),
     updatedAt:row?row.updated_at:null};
 }
@@ -2538,6 +2736,14 @@ const server=http.createServer(async(req,res)=>{
     /* Owner's manual Confederation stats for a round (defensive
        contributions etc.): stored in the DB and merged into
        /cafcc/live, so installed apps pick them up with no update. */
+    if(p==='/admin/cafcc/round-points'&&req.method==='GET'){
+      if(!(await isAdminRequest(req)))
+        return send(res,403,{error:'نقط الجولة دي لصاحب الدوري بس'});
+      const round=+url.searchParams.get('round')||3;
+      res.setHeader('Cache-Control','no-store');
+      return send(res,200,{ok:true,round,
+        participants:await cafccRoundParticipantPoints(round)});
+    }
     if(p==='/cafcc/manual'&&req.method==='GET'){
       res.setHeader('Cache-Control','no-store');
       return send(res,200,{ok:true,...await cafccManualData()});
@@ -3215,4 +3421,4 @@ if(require.main===module){
     .catch(e=>{console.error('failed to start',e);process.exit(1);});
 }
 module.exports={server,dbReady,q,USE_PG,SERVERLESS,challengeScorer,leagueScorer,CHALLENGE_SECTIONS,challengeSectionOf,isChallengeCompId,
-  __setChallengeNowMsForTest:v=>{challengeNowOverride=v==null?null:+v;},recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,handler:(req,res)=>server.emit('request',req,res)};
+  __setChallengeNowMsForTest:v=>{challengeNowOverride=v==null?null:+v;},recomputeLeague,recomputeLeagueUser,recomputeChallenges,recomputeChallengeUser,mergeCafccManual,cleanManualPlayers,recomputeCafccLeague,cafccMatchPoints,cafccDeadlineMs,cafccRoundWindow,cafccSnapshotFromState,cafccNormalizeSnapshot,cafccLiveForApp,cafccLockSnapshot,cafccRepairTriple,cafccTripleForRound,participantRounds,cafccRoundParticipantPoints,handler:(req,res)=>server.emit('request',req,res)};
