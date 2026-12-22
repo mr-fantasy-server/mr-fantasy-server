@@ -1930,11 +1930,10 @@ async function leaguePeople(compId){
    the house before the round starts). The Confederation league
    stays private to its 18 participants and never enters the global
    ranking; it only gains a «highest of the round» summary.
-   Android 4.0 renders whatever people[] the server sends, so the
-   summary travels as marked pseudo-rows (key summary:*) at the end
-   of people[] — that is how highest/average reach Android with no
-   APK. The PWA filters those rows out and renders a proper panel
-   from the structured `global` field. */
+   people[] holds real competitors ONLY — highest/average travel in
+   structured fields (`global` / roundHighest / highestOverall /
+   average) and the PWA renders them as a panel. Android 4.0 has no
+   non-person surface, so it shows the real ranking only. */
 const GLOBAL_COMPS=['epl','laliga','seriea','bundesliga','ligue1','cafcl'];
 function roundSummary(rows,ptsOf){
   const live=rows.filter(r=>ptsOf(r)!=null);
@@ -1974,19 +1973,6 @@ async function globalRanking(compId,meUserId){
     me:me?{rank:me.rank,pts:me.pts,overallPts:me.overallPts,name:me.name}:null,
     people:ranked};
 }
-function summaryRows(global){
-  const hi=global.highest,ov=global.highestOverall;
-  const row=(key,name,pts)=>({key,summary:true,avatar:'',name,
-    pts,gwPoints:pts,registered:false,hasSquad:false,squadSize:0});
-  return [
-    row('summary:highest',
-      hi?('👑 أعلى واحد في الجولة: '+hi.name):'👑 أعلى واحد في الجولة',
-      hi?hi.pts:0),
-    row('summary:overall',
-      ov?('🏆 أعلى واحد في العموم: '+ov.name):'🏆 أعلى واحد في العموم',
-      ov?ov.pts:0),
-    row('summary:average','📊 الأفريدج',global.average)];
-}
 /* Confederation: highest of the round among the private 18, from
    each participant's round points (gwPoints). No global ranking,
    no average — the owner asked for highest only here. */
@@ -1999,16 +1985,6 @@ async function cafccRoundHighest(){
   return {highest:sum.highest,highestOverall:overall.highest,
     average:withRound.length?sum.average:0,people};
 }
-function cafccSummaryRows(highest,highestOverall,average){
-  const row=(key,label,h)=>({key,summary:true,avatar:'',
-    name:h?(label+': '+h.name):label,pts:h?h.pts:0,
-    gwPoints:h?h.pts:0,registered:false,hasSquad:false,squadSize:0});
-  return [row('summary:highest','👑 أعلى واحد في الجولة',highest),
-    row('summary:overall','🏆 أعلى واحد في العموم',highestOverall),
-    {key:'summary:average',summary:true,avatar:'',name:'📊 الأفريدج',
-     pts:average||0,gwPoints:average||0,registered:false,
-     hasSquad:false,squadSize:0}];
-}
 /* One participant's public squad/picks + points, for tapping any name
    in any league (cafcc classic/H2H, every other competition's server
    standings, and the challenges standings). Auth required like the
@@ -2016,19 +1992,6 @@ function cafccSummaryRows(highest,highestOverall,average){
    yet, or who claimed it but never entered a squad, returns
    squad:null with a reason instead of an error. */
 async function participantSquad(compId,key){
-  if(key.startsWith('summary:')){
-    if(compId==='cafcc'){
-      const {highest,highestOverall,average}=await cafccRoundHighest();
-      const row=cafccSummaryRows(highest,highestOverall,average)
-        .find(r=>r.key===key);
-      return {person:row||{key,name:'',avatar:'',pts:0},
-        squad:null,reason:'summary',updatedAt:null};
-    }
-    const g=await globalRanking(compId,0);
-    const row=summaryRows(g).find(r=>r.key===key);
-    return {person:row||{key,name:'',avatar:'',pts:0},squad:null,
-      reason:'summary',updatedAt:null};
-  }
   const people=await leaguePeople(compId);
   const person=people.find(p=>p.key===key)
     ||(key.startsWith('seed:')?people.find(p=>p.key==='seed:'+participantName(key.slice(5))):null);
@@ -2732,14 +2695,14 @@ const server=http.createServer(async(req,res)=>{
       const win=leaguePhase(compId);
       if(GLOBAL_COMPS.includes(compId)){
         const global=await globalRanking(compId,user.id);
-        return send(res,200,{people:[...global.people,...summaryRows(global)],
+        return send(res,200,{people:global.people,
           global,phase:global.phase,nextStart:global.nextStart,
           round:global.round,h2h:null,updatedAt:now()});
       }
       if(compId==='cafcc'){
         const {highest,highestOverall,average,people}=await cafccRoundHighest();
         return send(res,200,
-          {people:[...people,...cafccSummaryRows(highest,highestOverall,average)],
+          {people,
           roundHighest:highest,highestOverall,average,phase:win?win.phase:null,
           nextStart:win?win.nextStart:null,round:win?win.round:null,
           h2h:await h2hData(),updatedAt:now()});
