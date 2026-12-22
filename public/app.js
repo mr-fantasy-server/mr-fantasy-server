@@ -2644,20 +2644,47 @@ function leaguesHtml(c,s){
   const ar=settings.lang==='ar';
   if(apiBase())refreshServerLeague(false,c.id);
   const srv=serverLeagues[c.id]||(isCafcc(c)?serverLeague:null);
-  const live=srv&&srv.people&&srv.people.length;
-  const people=live?[...srv.people].sort((a,b)=>b.pts-a.pts)
+  const rawPeople=(srv&&srv.people)||[];
+  const live=rawPeople.length;
+  /* Summary pseudo-rows travel in people[] so Android 4.0 shows
+     highest/average from the server with no APK; the PWA renders
+     them as a proper panel instead of table rows. */
+  const people=live?rawPeople.filter(m=>!m.summary&&!(m.key||'').startsWith('summary:'))
     :(isCafcc(c)?[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts):[]);
   let classic='';
-  if(people.length){
+  if(!isCafcc(c)&&srv&&srv.global){
+    const g=srv.global;
+    const hi=g.highest,ov=g.highestOverall;
+    const stat=(v,l)=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+    classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'} — ${esc(challengeCompName(c))}</h3>
+      <p class="note">${g.phase!=='live'?(ar?'الجولة لسه ما بدأتش، والنقاط هتفتح مع بدايتها':'The round has not started yet — points open when it starts'):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، والنقط حية وبتتحدث على طول':'Everyone with a team in this section, live points')}</p>
+      <div class="stats">
+        ${stat(hi?esc(hi.name)+' · '+hi.pts:'—',ar?'👑 أعلى واحد في الجولة':'👑 Highest this round')}
+        ${stat(ov?esc(ov.name)+' · '+ov.pts:'—',ar?'🏆 أعلى واحد في العموم':'🏆 Highest overall')}
+        ${stat(g.average,ar?'📊 الأفريدج':'📊 Average')}
+        ${stat(g.me?g.me.rank+' / '+g.participants:'—',ar?'ترتيبك':'Your rank')}
+      </div>
+      ${people.length?`<table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th><th>${ar?'العموم':'Overall'}</th></tr>
+      ${people.map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
+        `<td><b>${m.pts}</b></td><td>${m.overallPts??0}</td>`)).join('')}</table>`
+      :`<p class="note">${ar?'لسه محدش عمل فريق كامل في القسم ده. اعمل فريقك وهتظهر هنا على طول.':'No complete teams here yet.'}</p>`}
+      </div>`;
+  }else if(people.length){
     const title=isCafcc(c)?'🏆 دوري الكونفدرالية — الترتيب العام'
       :'🏆 '+(ar?'ترتيب الدوري':'League standings')+' — '+esc(challengeCompName(c));
+    const hi=srv&&srv.roundHighest,ov=srv&&srv.highestOverall;
+    const cafStats=isCafcc(c)&&(hi||ov)?`<div class="stats">
+        <div class="stat"><b>${hi?esc(hi.name)+' · '+hi.pts:'—'}</b><span>👑 أعلى واحد في الجولة</span></div>
+        <div class="stat"><b>${ov?esc(ov.name)+' · '+ov.pts:'—'}</b><span>🏆 أعلى واحد في العموم</span></div>
+      </div>`:'';
     classic=`<div class="panel"><h3>${title}</h3>
       <p class="note">🌐 ${srv&&srv.phase&&srv.phase!=='live'&&!isCafcc(c)?(ar?'الجولة خلصت، والنقاط هتفتح مع بداية الجولة الجاية':'Round finished — points open when the next round starts'):(ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points')}</p>
+      ${cafStats}
       <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-      ${people.map((m,i)=>personRowHtml(c.id,m,i)).join('')}</table></div>`;
+      ${[...people].sort((a,b)=>b.pts-a.pts).map((m,i)=>personRowHtml(c.id,m,i)).join('')}</table></div>`;
   }else if(!isCafcc(c)){
-    classic=`<div class="panel"><h3>🏆 ${ar?'ترتيب الدوري':'League standings'}</h3>
-      <p class="note">${ar?'جارٍ تحميل ترتيب الدوري من السيرفر…':'Loading league standings…'}</p></div>`;
+    classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'}</h3>
+      <p class="note">${ar?'جارٍ تحميل الترتيب العالمي من السيرفر…':'Loading the global ranking…'}</p></div>`;
   }
   return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')+leaguesHtmlInner(c,s,myPts);
 }
