@@ -435,7 +435,7 @@ function connectEvents(){
     refreshServerLeague(true,compId||'cafcc');
     if(compId&&compId!=='cafcc')refreshServerLeague(true,'cafcc');
     refreshCafccLive(false);
-    if(tab==='challenges')refreshChallengeLeague(true);
+    if(tab==='challenges'){refreshChallengeLeague(true);refreshChallengeStats(false);}
   },15000);
 }
 if(typeof document!=='undefined'&&document.addEventListener){
@@ -1764,7 +1764,16 @@ function challengeLockToast(ch,e){
    plays) and matchStats/chalStats event fields (substitute appearance,
    crosses, header/outside-box goals, key passes, saves, clean sheet,
    recoveries, dribbles, duels, shots, pass accuracy, rating rank,
-   penalty save) when the data source supplies them. */
+   penalty save) when the data source supplies them.
+   subOn is populated for real (2026-12-22 fix): Confederation picks
+   get it in matchStats from the server feed (/cafcc/live), EPL picks
+   in chalStats from FPL element-summary history (starts/minutes in
+   the challenge window), other leagues in chalStats from the ESPN
+   summary roster (starter/subbedIn/subIns). crosses has NO verified
+   per-player source: ESPN summary roster stats carry no crosses
+   field (accurateCrosses is team-boxscore only, verified
+   2026-12-22), so crosses stays unpopulated — guarded reads below
+   pick it up only if a source actually presents it per player. */
 function challengeStats(p){
   const st={...(p.matchStats||{}),...(p.chalStats||{})};
   if(p.gwGoals!=null)st.goals=p.gwGoals;
@@ -1812,6 +1821,76 @@ function challengePlayerPoints(ch,e){
 function challengeTotal(ctx,picks){
   return (picks||ctx.picks).reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0);
 }
+/* Populate chalStats (subOn; crosses only if a source presents it)
+   for challenge picks, from data the app can already fetch. Every
+   failure is swallowed per player: a dead source leaves chalStats
+   untouched and never breaks refresh/render. Confederation picks
+   need nothing here — the server feed puts subOn in matchStats.
+   Called throttled for my own picks (challenges tab + 15s poll) and
+   awaited with explicit picks when viewing a participant. */
+let chalStatsAt=0;
+async function refreshChallengeStats(force,picksArg,chArg){
+  try{
+    let picks=picksArg,ch=chArg;
+    if(!picks){
+      if(!force&&Date.now()-chalStatsAt<40000)return;
+      const ctx=challengeContext();
+      ch=ctx.prep?ctx.finishedWeek:ctx.ch;
+      picks=ctx.prep?validChallengePicks(ctx.store.lastPicks):ctx.picks;
+      if(picks.length)chalStatsAt=Date.now();
+    }
+    if(!ch||!picks||!picks.length)return;
+    const{start,end}=challengeWindow(ch);
+    let changed=false;
+    const setChal=(p,next)=>{
+      if(JSON.stringify(p.chalStats||null)!==JSON.stringify(next)){
+        p.chalStats=next;changed=true;
+      }
+    };
+    await Promise.all(picks.map(async e=>{
+      try{
+        const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
+        if(!cc||!p||cc.id==='cafcc')return;
+        if(cc.id==='epl'){
+          if(!p.fplId)return;
+          const d=await fetchJson('https://fantasy.premierleague.com/api/element-summary/'+p.fplId+'/');
+          const rows=(d&&d.history||[]).filter(h=>{
+            const k=new Date(h.kickoff_time);return k>=start&&k<end;});
+          if(!rows.length)return;
+          setChal(p,{...(p.chalStats||{}),
+            subOn:rows.some(h=>(h.starts||0)===0&&(h.minutes||0)>0),
+            minutes:rows.reduce((a,h)=>a+(h.minutes||0),0)});
+          return;
+        }
+        if(!cc.espn)return;
+        const f=challengeFixtureFor(ch,cc,p);
+        /* Kickoff time, not fixture state: snapshots go stale and a
+           played match can still say 'pre' for another league. */
+        if(!f||new Date(f.date)>new Date())return;
+        const d=await fetchJson('https://site.api.espn.com/apis/site/v2/sports/soccer/'+cc.espn+'/summary?event='+encodeURIComponent(f.id));
+        const athleteId=String(p.id).startsWith(cc.espn+'-')
+          ?String(p.id).slice(cc.espn.length+1):null;
+        if(!athleteId)return;
+        let entry=null;
+        for(const r of (d&&d.rosters)||[]){
+          entry=(r.roster||[]).find(x=>x.athlete&&String(x.athlete.id)===athleteId);
+          if(entry)break;
+        }
+        if(!entry)return;
+        const sm={};
+        for(const s of entry.stats||[])if(s&&s.name)
+          sm[s.name]=s.value!=null?+s.value:+s.displayValue;
+        const next={...(p.chalStats||{}),
+          subOn:!entry.starter&&((sm.subIns||0)>0||!!entry.subbedIn)};
+        if(sm.accurateCrosses!=null&&Number.isFinite(sm.accurateCrosses))
+          next.crosses=sm.accurateCrosses;
+        setChal(p,next);
+      }catch(err){/* source down: keep whatever we had */}
+    }));
+    if(changed&&!picksArg&&tab==='challenges')render();
+  }catch(e){/* never break refresh */}
+}
+window.refreshChallengeStats=refreshChallengeStats;
 function challengeCumulative(store){
   return Object.values(store.history||{}).reduce((a,v)=>a+(+v||0),0);
 }
@@ -1881,6 +1960,8 @@ function challengesHtml(c,s){
   const done=challengeComplete(ch,picks);
   syncChallengePoints(ctx);
   refreshChallengeLeague(false);
+  refreshChallengeStats(false);
+  refreshCafccLive(false);
   const ar=settings.lang==='ar';
   const schedule=CHALLENGE_SCHEDULE.map((x,i)=>
     `<div class="chalSchedRow ${i===ctx.idx?'on':''}"><span>${challengeRangeLabel(x)}</span><span class="grow"><b>${esc(challengeTitle(x))}</b><small>🌐 ${ar?'كل الدوريات':'All leagues'} · ${esc(challengeRuleText(x))}</small></span>${i===ctx.idx?'⭐':''}</div>`
@@ -2050,6 +2131,7 @@ window.viewParticipant=async function(cid,key){
     const ctx=currentChallenge();
     const picks=(data.squad.picks||[]).filter(challengeEntryOk);
     const isCurrent=data.squad.week===ctx.ch.date;
+    if(isCurrent)await refreshChallengeStats(true,picks,ctx.ch);
     const weekTotal=isCurrent?picks.reduce((a,e)=>a+challengePlayerPoints(ctx.ch,e),0)
       :((data.squad.history||{})[data.squad.week]??m.gwPoints??0);
     const slot=i=>{
