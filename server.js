@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS challenge_scores(
   detail TEXT, updated_at DOUBLE PRECISION NOT NULL,
   PRIMARY KEY(user_id,week));`;
 
-const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],['بيجا',187],['محمد الكريوي',180],
+const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد Rm',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
 ['أصيل',150],['رينهو',141],['أيوب المغربي',126],['عبد الحميد',112],['مالك',103],
 ['عبد المهيمن',66],['وهيب',63],['أيوب al',47]];
@@ -127,7 +127,7 @@ const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد ار ام',200],
    hashes live in code/the database; the owner distributes codes privately. */
 const DEFAULT_CLAIM_CODE_HASHES={
 'عبدو مقام':'bc56d2d595964a5f37d3cf8ff45beaddc48aaa76ab63fdaaf31ad6a2893893cf',
-'محمد ار ام':'75540a5909e4534f6eefbbe25458912512dae8a654e4fe59ccebbef4ce17fded',
+'محمد Rm':'75540a5909e4534f6eefbbe25458912512dae8a654e4fe59ccebbef4ce17fded',
 'بيجا':'02b044cbde9ed0f8e6be77bbb3f828bc5f82bfe46740710076dac46f07450022',
 'محمد الكريوي':'99849a1c4e5119f2c364bbcdfde8a19466b22a570af75eaad368608353131810',
 'عبد السلام':'f46439e4dc87c06854f544619350b616ed7dde0f18fa182fb8cafc7d2ce10e8f',
@@ -152,6 +152,11 @@ function envJson(name,fallback){
    touching the real 18 participants. Never set these in production. */
 const SEED_PEOPLE=envJson('SEED_PEOPLE_JSON',DEFAULT_SEED_PEOPLE);
 const CLAIM_CODE_HASHES=envJson('CLAIM_CODE_HASHES_JSON',DEFAULT_CLAIM_CODE_HASHES);
+/* Owner-requested display rename (2026-12-22): the seeded row, its claim
+   and its H2H scores move to the new name at startup; old Android builds
+   may still send the old name as a participant key, so resolve it. */
+const PARTICIPANT_RENAMES=[['محمد ار ام','محمد Rm']];
+const participantName=n=>{const r=PARTICIPANT_RENAMES.find(x=>x[0]===n);return r?r[1]:n;};
 /* Owner-only download/account statistics. Access is limited to the
    account claimed as the league owner, the owner's private claim code
    sent in a header (never in a URL), or an optional ADMIN_STATS_TOKEN
@@ -227,6 +232,24 @@ async function initDb(){
     if(!cols.includes('claimed_at'))sqlite.exec('ALTER TABLE seed_people ADD COLUMN claimed_at INTEGER');
     sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS seed_people_claimed_by_unique
       ON seed_people(claimed_by) WHERE claimed_by IS NOT NULL`);
+  }
+  for(const [oldName,newName] of PARTICIPANT_RENAMES){
+    const oldRow=await dbGet('SELECT * FROM seed_people WHERE name=?',[oldName]);
+    if(oldRow){
+      const newRow=await dbGet('SELECT * FROM seed_people WHERE name=?',[newName]);
+      if(!newRow){
+        await dbRun('UPDATE seed_people SET name=? WHERE name=?',[newName,oldName]);
+      }else if(!newRow.claimed_by){
+        await dbRun('DELETE FROM seed_people WHERE name=?',[newName]);
+        await dbRun('UPDATE seed_people SET name=? WHERE name=?',[newName,oldName]);
+      }else if(!oldRow.claimed_by){
+        await dbRun('DELETE FROM seed_people WHERE name=?',[oldName]);
+      }else console.error('participant rename skipped, both rows claimed:',oldName,newName);
+    }
+    await dbRun(`UPDATE h2h_scores SET name=? WHERE name=? AND NOT EXISTS
+      (SELECT 1 FROM h2h_scores h WHERE h.round=h2h_scores.round AND h.name=?)`,
+      [newName,oldName,newName]);
+    await dbRun('DELETE FROM h2h_scores WHERE name=?',[oldName]);
   }
   for(const [n,pts] of SEED_PEOPLE){
     await dbRun('INSERT INTO seed_people(name,pts,claim_code_hash) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING',
@@ -1627,12 +1650,13 @@ async function leaguePeople(compId){
    squad:null with a reason instead of an error. */
 async function participantSquad(compId,key){
   const people=await leaguePeople(compId);
-  const person=people.find(p=>p.key===key);
+  const person=people.find(p=>p.key===key)
+    ||(key.startsWith('seed:')?people.find(p=>p.key==='seed:'+participantName(key.slice(5))):null);
   if(!person)return null;
   let userId=null;
   if(key.startsWith('seed:')){
     const seed=await dbGet('SELECT claimed_by FROM seed_people WHERE name=?',
-      [key.slice(5)]);
+      [participantName(key.slice(5))]);
     userId=seed?seed.claimed_by:null;
     if(!userId)return {person,squad:null,reason:'unclaimed',updatedAt:null};
   }else if(key.startsWith('user:')){
@@ -2166,7 +2190,8 @@ const server=http.createServer(async(req,res)=>{
       if(!Number.isInteger(round)||round<3||round>19)
         return send(res,400,{error:'جولة غير صالحة'});
       const valid=new Set(SEED_PEOPLE.map(x=>x[0]));
-      for(const [name,pts] of Object.entries(scores)){
+      for(const [rawName,pts] of Object.entries(scores)){
+        const name=participantName(rawName);
         if(valid.has(name)&&Number.isFinite(+pts))
           await dbRun(`INSERT INTO h2h_scores(round,name,pts,updated_at) VALUES(?,?,?,?)
             ON CONFLICT(round,name) DO UPDATE SET pts=excluded.pts,updated_at=excluded.updated_at`,
