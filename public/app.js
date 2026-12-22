@@ -2639,6 +2639,26 @@ window.viewParticipant=async function(cid,key){
 };
 
 /* ---------- leagues ---------- */
+/* Three separate summary boxes above the standings (owner spec
+   2026-12-22): each box is its title with its number underneath.
+   Never rows in the people table. */
+function summaryBoxesHtml(cid,hi,ov,avg,ar){
+  /* Highest boxes are tappable (owner spec 2026-12-22): tapping opens
+     that participant's squad + points, exactly like tapping his row
+     in the standings. The key travels in the structured summary
+     fields; the boxes are never rows in people[]. */
+  const box=(title,person,num)=>{
+    const name=person?renameMohamedRmName(person.name):null;
+    const tap=person&&person.key
+      ?` data-key="${esc(person.key)}" onclick="viewParticipant('${cid}',this.dataset.key)" role="button" title="${ar?'دوس تشوف تشكيلته ونقطه':'Tap to see his squad and points'}" style="cursor:pointer"`:'';
+    return `<div class="stat"${tap}><span style="display:block">${title}</span>${name?`<span style="display:block">${esc(name)} 👁️</span>`:''}<b>${num}</b></div>`;
+  };
+  return `<div class="stats">
+    ${box(ar?'📊 الأفريدج':'📊 Average',null,avg??0)}
+    ${box(ar?'👑 الأعلى تحقيقًا للنقاط في الجولة':'👑 Highest this round',hi,hi?hi.pts:'—')}
+    ${box(ar?'🏆 الأعلى عمومًا':'🏆 Highest overall',ov,ov?ov.pts:'—')}
+  </div>`;
+}
 function leaguesHtml(c,s){
   const myPts=totalPoints(c,pointsViewState(c,s));
   const ar=settings.lang==='ar';
@@ -2655,15 +2675,10 @@ function leaguesHtml(c,s){
   if(!isCafcc(c)&&srv&&srv.global){
     const g=srv.global;
     const hi=g.highest,ov=g.highestOverall;
-    const stat=(v,l)=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`;
     classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'} — ${esc(challengeCompName(c))}</h3>
       <p class="note">${g.phase!=='live'?(ar?'الجولة لسه ما بدأتش، والنقاط هتفتح مع بدايتها':'The round has not started yet — points open when it starts'):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، والنقط حية وبتتحدث على طول':'Everyone with a team in this section, live points')}</p>
-      <div class="stats">
-        ${stat(hi?esc(hi.name)+' · '+hi.pts:'—',ar?'👑 أعلى واحد في الجولة':'👑 Highest this round')}
-        ${stat(ov?esc(ov.name)+' · '+ov.pts:'—',ar?'🏆 أعلى واحد في العموم':'🏆 Highest overall')}
-        ${stat(g.average,ar?'📊 الأفريدج':'📊 Average')}
-        ${stat(g.me?g.me.rank+' / '+g.participants:'—',ar?'ترتيبك':'Your rank')}
-      </div>
+      ${summaryBoxesHtml(c.id,hi,ov,g.average,ar)}
+      <p class="note">${ar?'ترتيبك':'Your rank'}: ${g.me?g.me.rank+' / '+g.participants:'—'}</p>
       ${people.length?`<table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th><th>${ar?'العموم':'Overall'}</th></tr>
       ${people.map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
         `<td><b>${m.pts}</b></td><td>${m.overallPts??0}</td>`)).join('')}</table>`
@@ -2673,10 +2688,7 @@ function leaguesHtml(c,s){
     const title=isCafcc(c)?'🏆 دوري الكونفدرالية — الترتيب العام'
       :'🏆 '+(ar?'ترتيب الدوري':'League standings')+' — '+esc(challengeCompName(c));
     const hi=srv&&srv.roundHighest,ov=srv&&srv.highestOverall;
-    const cafStats=isCafcc(c)&&(hi||ov)?`<div class="stats">
-        <div class="stat"><b>${hi?esc(hi.name)+' · '+hi.pts:'—'}</b><span>👑 أعلى واحد في الجولة</span></div>
-        <div class="stat"><b>${ov?esc(ov.name)+' · '+ov.pts:'—'}</b><span>🏆 أعلى واحد في العموم</span></div>
-      </div>`:'';
+    const cafStats=isCafcc(c)?summaryBoxesHtml('cafcc',hi,ov,srv&&srv.average,true):'';
     classic=`<div class="panel"><h3>${title}</h3>
       <p class="note">🌐 ${srv&&srv.phase&&srv.phase!=='live'&&!isCafcc(c)?(ar?'الجولة خلصت، والنقاط هتفتح مع بداية الجولة الجاية':'Round finished — points open when the next round starts'):(ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points')}</p>
       ${cafStats}
