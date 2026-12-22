@@ -1554,7 +1554,7 @@ window.confirmTransfers=function(){
 const CHALLENGE_SIZE=6;
 const CHALLENGE_SCHEDULE=[
  {date:'2026-12-18',ar:'البديل الذهبي',en:'Golden Substitute',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه في التحدي تتضرب في 2',ruleEn:'Any player who comes on as a substitute and scores or assists gets his challenge points doubled (×2)'},
- {date:'2026-12-25',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2026-12-25',ar:'ملك الكروسات',en:'Cross King',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3 or more accurate crosses gets his points doubled (×2)'},
  {date:'2027-01-01',ar:'صاروخ من بره',en:'Rocket From Outside',event:'outsideGoal',mult:2,ruleAr:'أي لاعب يجيب هدف من خارج منطقة الجزاء، نقاطه تتضرب في 2',ruleEn:'Any player who scores from outside the box gets his points doubled (×2)'},
  {date:'2027-01-08',ar:'الجدار الأخير',en:'The Last Wall',event:'csSaves5',mult:2,ruleAr:'أي حارس يطلع بكلين شيت ويعمل 5 تصديات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any goalkeeper with a clean sheet and 5+ saves gets his points doubled (×2)'},
  {date:'2027-01-15',ar:'صانع الأهداف',en:'The Creator',event:'assists2',mult:2,ruleAr:'أي لاعب يعمل أسيستين في الماتش، نقاطه تتضرب في 2',ruleEn:'Any player with 2 assists in the match gets his points doubled (×2)'},
@@ -1569,7 +1569,7 @@ const CHALLENGE_SCHEDULE=[
  {date:'2027-03-19',ar:'قاتل ضربات الجزاء',en:'Penalty Killer',event:'penSave',mult:3,ruleAr:'أي حارس يصد ضربة جزاء، نقاطه تتضرب في 3',ruleEn:'Any goalkeeper who saves a penalty gets his points tripled (×3)'},
  {date:'2027-03-26',ar:'التمرير النضيف',en:'Clean Passing',event:'pass90',mult:2,ruleAr:'أي لاعب يوصل دقة تمريره 90% ويلعب 60 دقيقة على الأقل، نقاطه تتضرب في 2',ruleEn:'Any player with 90% pass accuracy and 60+ minutes gets his points doubled (×2)'},
  {date:'2027-04-02',ar:'البديل الذهبي 2',en:'Golden Substitute 2',event:'subGoal',mult:2,ruleAr:'أي لاعب ينزل بديل ويساهم بهدف أو أسيست، نقاطه تتضرب في 2',ruleEn:'Any substitute who scores or assists gets his points doubled (×2)'},
- {date:'2027-04-09',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة من لعب مفتوح، نقاطه تتضرب في 2',ruleEn:'Any player with 3 accurate open-play crosses gets his points doubled (×2)'},
+ {date:'2027-04-09',ar:'ملك الكروسات 2',en:'Cross King 2',event:'crosses3',mult:2,ruleAr:'أي لاعب يعمل 3 كروسات صحيحة أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 3 or more accurate crosses gets his points doubled (×2)'},
  {date:'2027-04-16',ar:'المدافع الهداف',en:'Scoring Defender',event:'defGoal',mult:3,ruleAr:'أي مدافع يجيب هدف، نقاطه تتضرب في 3',ruleEn:'Any defender who scores gets his points tripled (×3)'},
  {date:'2027-04-23',ar:'مهرجان التسديد',en:'Shooting Festival',event:'shots5',mult:2,ruleAr:'أي لاعب يسدد 5 تسديدات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player with 5+ shots gets his points doubled (×2)'},
  {date:'2027-04-30',ar:'وحش الالتحامات',en:'Duel Monster',event:'duels6',mult:2,ruleAr:'أي لاعب يكسب 6 التحامات أو أكتر، نقاطه تتضرب في 2',ruleEn:'Any player who wins 6+ duels gets his points doubled (×2)'},
@@ -1850,7 +1850,34 @@ async function refreshChallengeStats(force,picksArg,chArg){
     await Promise.all(picks.map(async e=>{
       try{
         const cc=challengeEntryComp(e),p=challengeEntryPlayer(e);
-        if(!cc||!p||cc.id==='cafcc')return;
+        if(!cc||!p)return;
+        /* Crosses (crosses3): accurate crosses per player come from
+           the server endpoint, which stays gated off (crosses:null)
+           until the owner decides the rule wording, because the
+           source includes set pieces while the text says open play.
+           Confederation picks also need this: their matchStats has
+           subOn from the server feed but no crosses field. */
+        if(ch.event==='crosses3'){
+          const f=challengeFixtureFor(ch,cc,p);
+          if(f&&new Date(f.date)<=new Date()&&hasServerSession()){
+            const tm=id=>(cc.teams||[]).find(x=>String(x.id)===String(id));
+            const home=tm(f.home),away=tm(f.away),team=tm(p.team);
+            const q=new URLSearchParams({comp:cc.id,
+              home:home?home.name:'',away:away?away.name:'',
+              date:f.date,player:p.latinName||p.name,
+              team:team?team.name:''});
+            const d=await apiFetch('/challenges/crosses?'+q.toString())
+              .catch(()=>null);
+            if(d&&d.enabled&&d.crosses!=null)
+              setChal(p,{...(p.chalStats||{}),crosses:d.crosses});
+            else if(d&&d.enabled===false&&p.chalStats
+                &&p.chalStats.crosses!=null){
+              const next={...p.chalStats};delete next.crosses;
+              setChal(p,next);
+            }
+          }
+          if(cc.id==='cafcc')return;
+        }else if(cc.id==='cafcc')return;
         if(cc.id==='epl'){
           if(!p.fplId)return;
           const d=await fetchJson('https://fantasy.premierleague.com/api/element-summary/'+p.fplId+'/');
@@ -1880,11 +1907,12 @@ async function refreshChallengeStats(force,picksArg,chArg){
         const sm={};
         for(const s of entry.stats||[])if(s&&s.name)
           sm[s.name]=s.value!=null?+s.value:+s.displayValue;
-        const next={...(p.chalStats||{}),
-          subOn:!entry.starter&&((sm.subIns||0)>0||!!entry.subbedIn)};
-        if(sm.accurateCrosses!=null&&Number.isFinite(sm.accurateCrosses))
-          next.crosses=sm.accurateCrosses;
-        setChal(p,next);
+        /* crosses deliberately NOT taken from ESPN here: they only
+           come through the gated server endpoint above, so the
+           multiplier cannot activate before the owner's wording
+           decision if ESPN ever adds a per-player field. */
+        setChal(p,{...(p.chalStats||{}),
+          subOn:!entry.starter&&((sm.subIns||0)>0||!!entry.subbedIn)});
       }catch(err){/* source down: keep whatever we had */}
     }));
     if(changed&&!picksArg&&tab==='challenges')render();
