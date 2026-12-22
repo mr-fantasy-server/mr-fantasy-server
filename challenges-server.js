@@ -61,6 +61,29 @@ function currentChallenge(nowMs){
 }
 function challengeByDate(ds){
   return CHALLENGE_SCHEDULE.find(x=>x.date===ds)||null;}
+/* Owner reset 2026-12-22: the Golden Substitute multiplier fault gave
+   people points that were not theirs, so every challenge week before
+   Cross King (2026-12-25) is void: its points never count again, no
+   matter what an old client still holds locally or re-uploads.
+   Picks already made FOR 2026-12-25 (or later) are kept untouched. */
+const CHALLENGE_RESET_BEFORE='2026-12-25';
+const challengeWeekVoid=ds=>typeof ds==='string'&&ds<CHALLENGE_RESET_BEFORE;
+/* Strip void weeks from a client challenge store. Returns a new
+   store; future picks/history survive, void picks are cleared so a
+   stale client cannot resurrect them by re-syncing its old state. */
+function sanitizeChallengeStore(store){
+  const out=(store&&typeof store==='object')?{...store}:{week:'',picks:[],history:{}};
+  const history={};
+  if(out.history&&typeof out.history==='object')
+    for(const[k,v]of Object.entries(out.history))
+      if(!challengeWeekVoid(k)&&Number.isFinite(+v))history[k]=+v;
+  out.history=history;
+  if(challengeWeekVoid(out.week)){out.week='';out.picks=[];}
+  if(!Array.isArray(out.picks))out.picks=[];
+  if(challengeWeekVoid(out.lastWeek)){delete out.lastWeek;delete out.lastPicks;}
+  out.resetEpoch=CHALLENGE_RESET_BEFORE;
+  return out;
+}
 
 function createChallengeScorer(deps){
   const catalog=deps.catalog||{competitions:[]};
@@ -276,12 +299,14 @@ function createChallengeScorer(deps){
      (lastWeek/lastPicks, prep phase) is rescored once so its
      multiplier survives into the cumulative total. */
   async function cumulative(store,serverScores,nowMs){
-    const history={...(store&&store.history||{})};
+    store=sanitizeChallengeStore(store);
+    const history={...store.history};
     for(const[k,v]of Object.entries(serverScores||{}))
-      if(Number.isFinite(+v))history[k]=+v;
+      if(!challengeWeekVoid(k)&&Number.isFinite(+v))history[k]=+v;
     const cur=currentChallenge(nowMs);
     let detail=null;
-    if(cur.phase==='active'&&store&&store.week===cur.ch.date
+    if(cur.phase==='active'&&!challengeWeekVoid(cur.ch.date)
+        &&store&&store.week===cur.ch.date
         &&Array.isArray(store.picks)&&store.picks.length){
       detail=await scorePicks(cur.ch,store.picks);
       if(!detail.unresolved||history[cur.ch.date]==null)
@@ -299,11 +324,13 @@ function createChallengeScorer(deps){
     return {total,history,detail,
       week:detail?detail.week:(store&&store.week)||cur.ch.date,
       weekPoints:detail?detail.total
-        :(history[cur.ch.date]!=null?+history[cur.ch.date]:0),
+        :(!challengeWeekVoid(cur.ch.date)&&history[cur.ch.date]!=null
+          ?+history[cur.ch.date]:0),
       unresolved:!!(detail&&detail.unresolved)};
   }
   return {scorePick,scorePicks,cumulative,crossesFor,
     currentChallenge,challengeByDate};
 }
 module.exports={CHALLENGE_SCHEDULE,challengeDate,challengeWindow,
-  currentChallenge,challengeByDate,createChallengeScorer};
+  currentChallenge,challengeByDate,createChallengeScorer,
+  CHALLENGE_RESET_BEFORE,challengeWeekVoid,sanitizeChallengeStore};

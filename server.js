@@ -21,7 +21,8 @@ try{challengeCatalog=require('./challenge-catalog');}catch(e){
 let challengesCrosses=null;
 try{challengesCrosses=require('./challenges-crosses');}catch(e){
   console.error('challenges crosses module missing',e.message);}
-const {createChallengeScorer}=require('./challenges-server');
+const {createChallengeScorer,CHALLENGE_RESET_BEFORE,challengeWeekVoid,
+  sanitizeChallengeStore}=require('./challenges-server');
 const challengeCrossesEnabled=()=>
   process.env.CHALLENGE_CROSSES_ENABLED==='1';
 
@@ -73,7 +74,9 @@ CREATE TABLE IF NOT EXISTS cafcc_locks(
 CREATE TABLE IF NOT EXISTS challenge_scores(
   user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
   detail TEXT, updated_at INTEGER NOT NULL,
-  PRIMARY KEY(user_id,week));`;
+  PRIMARY KEY(user_id,week));
+CREATE TABLE IF NOT EXISTS app_meta(
+  key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);`;
 /* Timestamps are DOUBLE PRECISION (not BIGINT) so pg returns JS numbers. */
 const SCHEMA_PG=`
 CREATE TABLE IF NOT EXISTS users(
@@ -117,7 +120,9 @@ CREATE TABLE IF NOT EXISTS cafcc_locks(
 CREATE TABLE IF NOT EXISTS challenge_scores(
   user_id INTEGER NOT NULL, week TEXT NOT NULL, points REAL NOT NULL,
   detail TEXT, updated_at DOUBLE PRECISION NOT NULL,
-  PRIMARY KEY(user_id,week));`;
+  PRIMARY KEY(user_id,week));
+CREATE TABLE IF NOT EXISTS app_meta(
+  key TEXT PRIMARY KEY, value TEXT, updated_at DOUBLE PRECISION);`;
 
 const DEFAULT_SEED_PEOPLE=[['عبدو مقام',203],['محمد Rm',200],['بيجا',187],['محمد الكريوي',180],
 ['عبد السلام',178],['مختار',174],['بشير',168],['طلال',163],['سند الرابطي',160],['آدم',153],
@@ -258,6 +263,31 @@ async function initDb(){
     if(CLAIM_CODE_HASHES[n])
       await dbRun(`UPDATE seed_people SET claim_code_hash=?
         WHERE name=? AND claimed_by IS NULL`,[CLAIM_CODE_HASHES[n],n]);
+  }
+  /* Owner reset 2026-12-22 (once only, marker-guarded so a later
+     restart can never zero legitimate Cross King points): void
+     challenge weeks before CHALLENGE_RESET_BEFORE gave people points
+     that were not theirs. Zero the official standings, drop the
+     per-week server scores, and sanitise every stored challenge
+     state (future Cross King picks kept). updated_at is bumped so
+     clients pull the sanitised state over their stale local copy.
+     Accounts, league squads and Confederation points are untouched. */
+  const resetKey='challenge_reset_'+CHALLENGE_RESET_BEFORE;
+  const done=await dbGet('SELECT value FROM app_meta WHERE key=?',[resetKey]);
+  if(!done){
+    await dbRun('DELETE FROM challenge_scores WHERE week<?',
+      [CHALLENGE_RESET_BEFORE]);
+    await dbRun(`UPDATE points SET total=0,gw_points=0,updated_at=?
+      WHERE comp_id='challenges'`,[Date.now()]);
+    for(const r of await dbAll(
+        "SELECT user_id,state FROM states WHERE comp_id='challenges'")){
+      let store=null;try{store=JSON.parse(r.state);}catch(e){}
+      await dbRun(`UPDATE states SET state=?,updated_at=?
+        WHERE user_id=? AND comp_id='challenges'`,
+        [JSON.stringify(sanitizeChallengeStore(store)),Date.now(),r.user_id]);
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[resetKey,'done',Date.now()]);
   }
 }
 const dbReady=initDb();
@@ -1523,6 +1553,7 @@ async function recomputeChallengeUser(userId){
   if(!row)return null;
   let store=null;try{store=JSON.parse(row.state);}catch(e){}
   if(!store||typeof store!=='object')return null;
+  store=sanitizeChallengeStore(store);
   const serverScores={};
   for(const r of await dbAll(
       'SELECT week,points FROM challenge_scores WHERE user_id=?',[userId]))
@@ -1584,6 +1615,7 @@ function publicSquadState(compId,raw){
   if(!s||typeof s!=='object')return null;
   const ids=(a,max)=>Array.isArray(a)?a.filter(x=>typeof x==='string'&&x.length<=80).slice(0,max):[];
   if(compId==='challenges'){
+    s=sanitizeChallengeStore(s);
     const picks=Array.isArray(s.picks)?s.picks
       .filter(e=>e&&typeof e.comp==='string'&&typeof e.id==='string')
       .map(e=>({comp:e.comp.slice(0,40),id:e.id.slice(0,80)})).slice(0,6):[];
@@ -2067,6 +2099,12 @@ const server=http.createServer(async(req,res)=>{
       const compId=decodeURIComponent(sm[1]).slice(0,40);
       let updatedAt=+b.updatedAt||now();
       let stateToStore=b.state??{},cafccInfo=null;
+      if(compId==='challenges'&&stateToStore&&typeof stateToStore==='object'){
+        /* Old clients may re-upload pre-reset history/picks from local
+           storage; void weeks are stripped here so they can never
+           resurrect in the standings. Future picks pass through. */
+        stateToStore=sanitizeChallengeStore(stateToStore);
+      }
       if(compId==='cafcc'&&stateToStore&&typeof stateToStore==='object'){
         try{cafccInfo=await cafccRecordState(user.id,stateToStore);
           if(cafccInfo.changed){stateToStore=cafccInfo.state;
@@ -2106,11 +2144,17 @@ const server=http.createServer(async(req,res)=>{
         const out=await recomputeChallengeUser(user.id)
           .catch(e=>{console.error('challenge points recompute failed',e);
             return null;});
-        if(out){
-          broadcast('people',{compId});
-          return send(res,200,{ok:true,total:out.total,
-            gwPoints:out.weekPoints,serverComputed:true});
-        }
+        /* Never fall through to the client total: a stale client
+           re-reporting its pre-reset cumulative must not refill the
+           standings. No stored picks means an official zero. */
+        const row=out?null:await dbGet(
+          "SELECT total,gw_points FROM points WHERE user_id=? AND comp_id='challenges'",
+          [user.id]).catch(()=>null);
+        broadcast('people',{compId});
+        return send(res,200,{ok:true,
+          total:out?out.total:(row?+row.total:0),
+          gwPoints:out?out.weekPoints:(row&&row.gw_points!=null?+row.gw_points:0),
+          serverComputed:true});
       }
       if(compId==='cafcc'){
         const claim=await claimForUser(user.id);
