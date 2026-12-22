@@ -2752,17 +2752,22 @@ function leaguesHtml(c,s){
 let h2hRound=null;
 function cafccH2hHtml(c,s){
   const h=c.userData.h2h;if(!h)return '';
+  /* Owner-only entry (2026-12-22): only رينهو sees inputs/save;
+     everyone else sees official server results and standings. */
+  const isOwner=currentProfile&&currentProfile.claimedParticipant==='رينهو';
+  const srv=(serverLeague&&serverLeague.h2h)||null;
   const cf=ensureCafcc(s);cf.h2hScores=cf.h2hScores||{};
-  /* محمد Rm rename is migrated+persisted in getState (migrateMohamedRm). */
-  const rounds=h.rounds;
+  const rounds=(srv&&srv.rounds)||h.rounds;
   if(h2hRound==null||!rounds.some(r=>r.round===h2hRound))h2hRound=rounds[0].round;
+  const scoresOf=r=>isOwner?(cf.h2hScores[r.round]||(srv&&srv.scores&&srv.scores[r.round])||{})
+    :((srv&&srv.scores&&srv.scores[r.round])||{});
   const st={};h.participants.forEach(n=>st[n]={name:n,played:0,won:0,drawn:0,lost:0,ptsFor:0,h2hPts:0});
   for(const r of rounds){
-    const sc=cf.h2hScores[r.round]||{};
+    const sc=scoresOf(r);
     for(const f of r.fixtures){
       const a=sc[f.home],b=sc[f.away];
       if(a==null||b==null||a===''||b==='')continue;
-      const A=st[f.home],B=st[f.away];
+      const A=st[f.home],B=st[f.away];if(!A||!B)continue;
       A.played++;B.played++;A.ptsFor+=+a;B.ptsFor+=+b;
       if(+a>+b){A.won++;B.lost++;A.h2hPts+=3;}
       else if(+a<+b){B.won++;A.lost++;B.h2hPts+=3;}
@@ -2771,24 +2776,26 @@ function cafccH2hHtml(c,s){
   }
   const table=Object.values(st).sort((x,y)=>y.h2hPts-x.h2hPts||y.ptsFor-x.ptsFor);
   const cur=rounds.find(r=>r.round===h2hRound);
-  const sc=cf.h2hScores[cur.round]||{};
-  const scoreInput=(name)=>`<input class="h2hscore" type="number" inputmode="numeric" id="h2h-${esc(name)}" value="${sc[name]??''}" placeholder="—">`;
+  const sc=scoresOf(cur);
+  const scoreCell=(name)=>isOwner
+    ?`<input class="h2hscore" type="number" inputmode="numeric" id="h2h-${esc(name)}" value="${sc[name]??''}" placeholder="—">`
+    :`<span class="sc">${sc[name]??'—'}</span>`;
   return `<div class="panel"><h3>⚔️ دوري واحد ضد واحد</h3>
     <p class="note">بين الـ18 مشاركًا، بيبدأ من الجولة الجاية (الجولة ${h.startRound}) من غير نتائج سابقة · كل جولة الخصم عشوائي بالقرعة · 17 جولة، كل واحد يقابل الكل مرة من غير تكرار · الفوز 3 والتعادل نقطة</p>
     <table><tr><th>#</th><th></th><th>لعب</th><th>فاز</th><th>تعادل</th><th>خسر</th><th>نقطه</th><th>النقط</th></tr>
     ${table.map((m,i)=>{const sp=serverLeague&&serverLeague.people?serverLeague.people.find(x=>x.name===m.name):null;
       return personRowHtml('cafcc',{key:'seed:'+m.name,name:m.name,avatar:sp?sp.avatar:''},i,
-        `<td>${m.played}</td><td>${m.won}</td><td>${m.drawn}</td><td>${m.lost}</td><td>${m.ptsFor}</td><td><b>${m.h2hPts}</b></td>`);}).join('')}
-    ${''&&table.map((m,i)=>`<tr><td>${i+1}</td><td class="tn">${esc(m.name)}</td><td>${m.played}</td><td>${m.won}</td><td>${m.drawn}</td><td>${m.lost}</td><td>${m.ptsFor}</td><td><b>${m.h2hPts}</b></td></tr>`).join('')}</table>
+        `<td>${m.played}</td><td>${m.won}</td><td>${m.drawn}</td><td>${m.lost}</td><td>${m.ptsFor}</td><td><b>${m.h2hPts}</b></td>`);}).join('')}</table>
     <h3 class="mt">مواجهات الجولة ${cur.round}</h3>
     <label>اختار الجولة</label>
     <select onchange="setH2hRound(this.value)">${rounds.map(r=>`<option value="${r.round}" ${r.round===cur.round?'selected':''}>الجولة ${r.round}</option>`).join('')}</select>
-    ${cur.fixtures.map(f=>`<div class="fixture h2hfx"><span class="tm">${esc(f.home)}</span>${scoreInput(f.home)}<span class="sc">ضد</span>${scoreInput(f.away)}<span class="tm away">${esc(f.away)}</span></div>`).join('')}
-    <p class="note">اكتب نقط كل واحد في الجولة دي بعد ما تخلص، واضغط حفظ النتائج عشان الترتيب يتحدث.</p>
-    <button class="btn gold small" onclick="saveH2hScores(${cur.round})">حفظ نتائج الجولة ${cur.round}</button></div>`;
+    ${cur.fixtures.map(f=>`<div class="fixture h2hfx"><span class="tm">${esc(f.home)}</span>${scoreCell(f.home)}<span class="sc">ضد</span>${scoreCell(f.away)}<span class="tm away">${esc(f.away)}</span></div>`).join('')}
+    ${isOwner?`<p class="note">اكتب نقط كل واحد في الجولة دي بعد ما تخلص، واضغط حفظ النتائج عشان الترتيب يتحدث عند الكل.</p>
+    <button class="btn gold small" onclick="saveH2hScores(${cur.round})">حفظ نتائج الجولة ${cur.round}</button>`:''}</div>`;
 }
 window.setH2hRound=function(v){h2hRound=parseInt(v,10);render();};
-window.saveH2hScores=function(round){
+window.saveH2hScores=async function(round){
+  if(!(currentProfile&&currentProfile.claimedParticipant==='رينهو'))return;
   const c=comp(),s=getState(c);const cf=ensureCafcc(s);
   cf.h2hScores=cf.h2hScores||{};
   const sc={};
@@ -2796,7 +2803,13 @@ window.saveH2hScores=function(round){
     const el=document.getElementById('h2h-'+n);
     if(el&&el.value!=='')sc[n]=parseInt(el.value,10)||0;
   });
-  cf.h2hScores[round]=sc;saveState(s);render();toast('اتحفظت نتائج الجولة '+round);
+  cf.h2hScores[round]=sc;saveState(s);
+  try{
+    const out=await apiFetch('/leagues/cafcc/h2h/scores',{method:'POST',body:{round,scores:sc}});
+    if(serverLeague&&out&&out.h2h)serverLeague.h2h=out.h2h;
+    toast('اتحفظت نتائج الجولة '+round+' عند الكل');
+  }catch(e){toast('اتحفظت عندك، والسيرفر هيستلمها مع المزامنة');}
+  render();
 };
 function leaguesHtmlInner(c,s,myPts){
   let h=`<div class="panel"><h3>${t().leagues}</h3><p class="note">${t().localLeagues}</p>
