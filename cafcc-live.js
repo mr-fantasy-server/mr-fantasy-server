@@ -20,7 +20,15 @@
    Response shape is unchanged from the FotMob version: the app reads
    {ok,source,updatedAt,currentRound,live,matches[],players[] with
    rounds{3:{minutes,goals,assists,cleanSheet,yellow,secondYellow,
-   red,saves,ownGoal,penMiss,penSave,goalsConceded}},notLive[]}. */
+   red,saves,ownGoal,penMiss,penSave,goalsConceded,subOn}},notLive[]}.
+   subOn (came on as a substitute, not a starter) feeds the weekly
+   challenge multiplier ('البديل الذهبي' subGoal) through matchStats,
+   so it reaches the installed Android app with no app update.
+   crosses is included ONLY if a per-player accurate-crosses stat is
+   actually present in the source payload: verified 2026-12-22 that
+   ESPN summary roster stats carry no crosses field (accurateCrosses
+   exists only in the team boxscore), so crosses is normally omitted
+   and the crosses3 challenge cannot trigger from this feed yet. */
 const LEAGUE_ID=9468;               // FotMob: CAF Confed Cup (fallback)
 const ESPN_SLUG='caf.confed';
 const SEASON='2026/2027';
@@ -109,7 +117,8 @@ function parseMatch(details,fixture){
     const key=String(id||name);
     if(!byId.has(key))byId.set(key,{fotmobId:id||null,name:name||'',teamId:teamId||null,
       teamName:teamName||'',stats:{minutes:0,goals:0,assists:0,cleanSheet:false,
-      yellow:0,secondYellow:0,red:0,saves:0,ownGoal:0,penMiss:0,penSave:0,goalsConceded:0}});
+      yellow:0,secondYellow:0,red:0,saves:0,ownGoal:0,penMiss:0,penSave:0,goalsConceded:0,
+      subOn:false}});
     return byId.get(key);
   };
 
@@ -132,6 +141,14 @@ function parseMatch(details,fixture){
     st.ownGoal=pick(flat,['Own goals','own_goals','ownGoals'])||0;
     st.penMiss=pick(flat,['Penalties missed','penalties_missed','penaltyMissed'])||0;
     st.penSave=pick(flat,['Penalties saved','penalties_saved','penaltySaved'])||0;
+    /* Challenge event fields. subOn: only from an explicit
+       non-starter/subbed-in marker if FotMob presents one (shape
+       unverified — FotMob 403s from the server — so absence simply
+       leaves subOn to the substitution events below). crosses:
+       only if an accurate-crosses stat is actually present. */
+    if((p.isStarter===false||p.subbedIn)&&st.minutes>0)st.subOn=true;
+    const crosses=pick(flat,['Accurate crosses','accurate_crosses','accurateCrosses']);
+    if(crosses!=null)st.crosses=crosses;
     const conceded=pick(flat,['Goals conceded','goals_conceded','goalsConceded']);
     const isHome=String(p.teamId)===String(homeTeam.id);
     const oppScore=isHome?as:hs;
@@ -149,11 +166,18 @@ function parseMatch(details,fixture){
     const player=ev.player||{};
     const pid=ev.playerId||player.id;
     const pname=player.name||ev.playerName||'';
-    if(!pid&&!pname)continue;
+    if(!pid&&!pname&&!ev.swap&&!ev.playerIn&&!ev.subIn)continue;
     const teamId=ev.teamId||(ev.isHome!=null?(ev.isHome?homeTeam.id:awayTeam.id):null);
     const teamName=String(teamId)===String(homeTeam.id)?homeTeam.name:
       String(teamId)===String(awayTeam.id)?awayTeam.name:'';
-    if(type==='Goal'&&(ev.ownGoal||ev.isOwnGoal)){
+    if(/substitution/i.test(type)){
+      /* Incoming player only, and only when the payload actually
+         names him as such (swap[0] / playerIn — FotMob shape
+         unverified); a lone player on a sub event is not guessed. */
+      const inP=(Array.isArray(ev.swap)&&ev.swap[0])||ev.playerIn||ev.subIn||null;
+      const inId=inP&&(inP.id||inP.playerId),inName=inP&&(inP.name||inP.playerName);
+      if(inId||inName)ensure(inId,inName||'',teamId,teamName).stats.subOn=true;
+    }else if(type==='Goal'&&(ev.ownGoal||ev.isOwnGoal)){
       const rec=ensure(pid,pname,teamId,teamName);
       if(!rec.stats.ownGoal)rec.stats.ownGoal=1;
     }else if(type==='Card'){
@@ -501,7 +525,18 @@ function parseEspnSummary(summary,fixture){
         goalsConceded:concededStat!=null?concededStat
           :(goalEventsSeen?concededMinutes.length
             :(isGK&&minutes>0&&oppScore!=null?oppScore:0)),
+        /* Challenge event field: came on as a substitute (not a
+           starter). ESPN roster stats verified to carry subIns and
+           the entry carries starter/subbedIn; the substitution
+           keyEvent is the third signal. */
+        subOn:!starter&&(subIns>0||!!p.subbedIn||ev.subIn!=null),
       };
+      /* Accurate crosses per player: ESPN roster stats have no
+         crosses field (verified 2026-12-22; accurateCrosses is
+         team-boxscore only), so this stays omitted unless ESPN
+         starts presenting it per player. Never invented. */
+      const crossesStat=statOr(map,['accurateCrosses']);
+      if(crossesStat!=null)st.crosses=crossesStat;
       const played=minutes>0||(appearances!=null&&appearances>0)
         ||st.goals>0||st.assists>0||st.saves>0||st.ownGoal>0
         ||yellowCount>0||st.red>0;
@@ -647,6 +682,9 @@ function mergeStats(a,b){
   for(const k of ['minutes','goals','assists','yellow','secondYellow','red',
     'saves','ownGoal','penMiss','penSave','goalsConceded'])out[k]=(a[k]||0)+(b[k]||0);
   out.cleanSheet=!!(a.cleanSheet&&b.cleanSheet);
+  out.subOn=!!(a.subOn||b.subOn);
+  if(a.crosses!=null||b.crosses!=null)out.crosses=(a.crosses||0)+(b.crosses||0);
+  else delete out.crosses;
   return out;
 }
 
