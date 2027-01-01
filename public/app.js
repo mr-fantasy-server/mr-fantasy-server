@@ -2079,11 +2079,15 @@ function challengeStoreKey(section){
 function loadChallengeStore(cur,section){
   section=challengeSectionId(section);
   let store=null,rawStore=null;
-  try{rawStore=localStorage.getItem(challengeStoreKey(section));
+  try{rawStore=localStorage.getItem(userPrefix()+'mf-state-challenges');
     store=JSON.parse(rawStore);}catch(e){}
   if(!store||typeof store!=='object'){
-    /* Migrate the old unified store into this section once; every
-       section starts from the same Cross King picks, then diverges. */
+    try{rawStore=localStorage.getItem(challengeStoreKey(section));
+      store=JSON.parse(rawStore);}catch(e){}
+  }
+  if(!store||typeof store!=='object'){
+    /* Shared team lives under the unified key; section keys are
+       mirrors the server also writes for older clients. */
     try{const legacy=JSON.parse(localStorage.getItem(
       userPrefix()+'mf-state-challenges'));
       if(legacy&&typeof legacy==='object')store=legacy;}catch(e){}
@@ -2125,15 +2129,24 @@ function loadChallengeStore(cur,section){
      not sit on the device waiting to be re-uploaded or re-shown. */
   store.section=section;
   if(currentUser&&JSON.stringify(store)!==rawStore){
-    try{localStorage.setItem(challengeStoreKey(section),
-      JSON.stringify(store));}catch(e){}
+    try{localStorage.setItem(userPrefix()+'mf-state-challenges',
+      JSON.stringify(store));
+      localStorage.setItem(challengeStoreKey(section),
+        JSON.stringify(store));}catch(e){}
   }
   return store;
 }
 function saveChallengeStore(store,section){
   section=challengeSectionId(section||store.section);
   store.section=section;
-  localStorage.setItem(challengeStoreKey(section),JSON.stringify(store));
+  /* One shared team: write the unified key and every section
+     mirror locally, then sync once; the server mirrors it to all
+     sections so it is the same team everywhere. */
+  try{localStorage.setItem(userPrefix()+'mf-state-challenges',
+    JSON.stringify(store));
+    for(const c of DATA.competitions)
+      localStorage.setItem(userPrefix()+'mf-state-challenges:'+c.id,
+        JSON.stringify({...store,section:c.id}));}catch(e){}
   queueStateSync('challenges:'+section,store);
 }
 function validChallengePicks(list){
