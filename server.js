@@ -327,11 +327,20 @@ async function initDb(){
       ON seed_people(claimed_by) WHERE claimed_by IS NOT NULL`);
   }
   if(USE_PG){
-    await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT');
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_team_id INTEGER;
+      CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;`);
   }else{
     const ucols=(await dbAll('PRAGMA table_info(users)')).map(r=>r.name);
     if(!ucols.includes('recovery_code_hash'))
       sqlite.exec('ALTER TABLE users ADD COLUMN recovery_code_hash TEXT');
+    if(!ucols.includes('google_sub'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+    if(!ucols.includes('fpl_team_id'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN fpl_team_id INTEGER');
+    sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
+      ON users(google_sub) WHERE google_sub IS NOT NULL`);
   }
   /* Owner-ordered one-time cleanup (2026-12-22): delete the «حساب تجربة»
      test account only. Guarded three ways: exact display name, not
@@ -596,7 +605,7 @@ function validAvatar(a){
 }
 const cleanName=n=>String(n||'').trim().replace(/\s+/g,' ').slice(0,40);
 function publicUser(u,claim){
-  const out={id:u.id,email:u.email,name:participantName(u.name),avatar:u.avatar||''};
+  const out={id:u.id,email:u.email,name:participantName(u.name),avatar:u.avatar||'',fplTeamId:u.fpl_team_id||null,googleLinked:!!u.google_sub};
   if(claim){out.claimedParticipant=claim.name;out.basePts=claim.pts;}
   return out;
 }
@@ -653,6 +662,119 @@ async function authUser(req){
   const row=await dbGet(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=? AND s.expires_at>?`,[sha(m[1]),now()]);
   return row||null;
+}
+
+/* ---- FPL link (official public API, Team ID only, no password) ----
+   Owner request 2027-01-01: import his official FPL squad + points.
+   Public endpoints only: entry / history / picks / bootstrap-static.
+   Official FPL points are returned separately and never merged into
+   Mr. Fantasy points or standings. */
+const FPL_BASE='https://fantasy.premierleague.com/api';
+let fplBootstrapCache={at:0,data:null};
+async function fplJson(pathname){
+  const r=await fetch(FPL_BASE+pathname,{headers:{'User-Agent':'MrFantasy/4.2'}});
+  if(!r.ok)throw new Error('FPL '+r.status);
+  return r.json();
+}
+async function fplBootstrap(){
+  if(fplBootstrapCache.data&&now()-fplBootstrapCache.at<600000)
+    return fplBootstrapCache.data;
+  const data=await fplJson('/bootstrap-static/');
+  fplBootstrapCache={at:now(),data};return data;
+}
+async function fplSummary(teamId){
+  const [entry,history,boot]=await Promise.all([
+    fplJson('/entry/'+teamId+'/'),
+    fplJson('/entry/'+teamId+'/history/'),
+    fplBootstrap()]);
+  const gw=entry.current_event||
+    (history.current&&history.current.length?
+      history.current[history.current.length-1].event:null);
+  let picks=[];
+  if(gw){
+    const d=await fplJson('/entry/'+teamId+'/event/'+gw+'/picks/');
+    const el=new Map((boot.elements||[]).map(e=>[e.id,e]));
+    const tm=new Map((boot.teams||[]).map(t=>[t.id,t]));
+    picks=(d.picks||[]).map(pk=>{
+      const e=el.get(pk.element)||{};
+      return {element:pk.element,name:e.web_name||('#'+pk.element),
+        pos:e.element_type||null,team:(tm.get(e.team)||{}).short_name||'',
+        position:pk.position,isCaptain:!!pk.is_captain,
+        isVice:!!pk.is_vice_captain,multiplier:pk.multiplier,
+        sellingPrice:pk.selling_price!=null?pk.selling_price/10:null};
+    });
+  }
+  const cur=(history.current||[]).find(h=>h.event===gw)||{};
+  const next=(boot.events||[]).find(e=>e.is_next)||null;
+  return {teamId:+teamId,teamName:entry.name||'',
+    manager:((entry.player_first_name||'')+' '+(entry.player_last_name||'')).trim(),
+    gameweek:gw,gwPoints:cur.points!=null?cur.points:null,
+    totalPoints:entry.summary_overall_points!=null?entry.summary_overall_points:
+      (cur.total_points!=null?cur.total_points:null),
+    overallRank:entry.summary_overall_rank||null,
+    nextDeadline:next?next.deadline_time:null,
+    nextGameweek:next?next.id:null,picks};
+}
+/* ---- Google sign-in (OAuth 2.0 authorization code) ----
+   Needs GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in Vercel env vars
+   (free Google Cloud OAuth client; redirect URI must be
+   https://mr-fantasy-server.vercel.app/auth/google/callback).
+   Until those exist /auth/google/config reports enabled:false and
+   the button stays hidden. No secret ever lives in code. */
+const googleCfg=()=>({id:process.env.GOOGLE_CLIENT_ID||'',
+  secret:process.env.GOOGLE_CLIENT_SECRET||'',
+  redirect:process.env.GOOGLE_REDIRECT_URI||
+    'https://mr-fantasy-server.vercel.app/auth/google/callback'});
+const googleState=()=>{
+  const ts=String(now());
+  const mac=crypto.createHmac('sha256',googleCfg().secret)
+    .update('mf-google:'+ts).digest('hex');
+  return ts+'.'+mac;
+};
+function googleStateOk(state){
+  const [ts,mac]=String(state||'').split('.');
+  if(!ts||!mac||now()-+ts>600000)return false;
+  const want=crypto.createHmac('sha256',googleCfg().secret)
+    .update('mf-google:'+ts).digest('hex');
+  return secretEqual(mac,want);
+}
+async function googleUserFromCode(code){
+  const cfg=googleCfg();
+  const tr=await fetch('https://oauth2.googleapis.com/token',{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({code,client_id:cfg.id,client_secret:cfg.secret,
+      redirect_uri:cfg.redirect,grant_type:'authorization_code'})});
+  if(!tr.ok)throw new Error('google token '+tr.status);
+  const tok=await tr.json();
+  const ur=await fetch('https://openidconnect.googleapis.com/v1/userinfo',
+    {headers:{Authorization:'Bearer '+tok.access_token}});
+  if(!ur.ok)throw new Error('google userinfo '+ur.status);
+  return ur.json();
+}
+async function linkGoogleUser(profile){
+  const email=String(profile.email||'').trim().toLowerCase();
+  if(!profile.sub||!validEmail(email)||profile.email_verified===false)
+    throw new Error('google profile incomplete');
+  let user=await dbGet('SELECT * FROM users WHERE google_sub=?',[profile.sub]);
+  if(user)return user;
+  user=await dbGet('SELECT * FROM users WHERE email=?',[email]);
+  if(user){
+    /* Same verified email: link to the existing account so squads,
+       points and any claimed Confederation row are preserved. */
+    await dbRun(`UPDATE users SET google_sub=?,
+      avatar=CASE WHEN avatar='' THEN ? ELSE avatar END WHERE id=?`,
+      [profile.sub,String(profile.picture||'').slice(0,500),user.id]);
+  }else{
+    const ins=await dbRun(`INSERT INTO users(email,name,avatar,pw_hash,
+      recovery_code_hash,created_at,google_sub) VALUES(?,?,?,?,?,?,?) RETURNING id`,
+      [email,participantName(cleanName(profile.name))||email.split('@')[0],
+       String(profile.picture||'').slice(0,500),
+       hashPassword(crypto.randomBytes(24).toString('hex')),
+       recoveryCodeHash(makeRecoveryCode()),now(),profile.sub]);
+    user=await dbGet('SELECT * FROM users WHERE id=?',[ins.rows[0].id]);
+    return user;
+  }
+  return dbGet('SELECT * FROM users WHERE id=?',[user.id]);
 }
 /* simple rate limit: 20 auth attempts / 10 min / ip+email */
 const hits=new Map();
@@ -2980,6 +3102,63 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
 
+
+    if(p==='/auth/google/config'&&req.method==='GET'){
+      const cfg=googleCfg();
+      return send(res,200,{enabled:!!(cfg.id&&cfg.secret)});
+    }
+    if(p==='/auth/google/start'&&req.method==='GET'){
+      const cfg=googleCfg();
+      if(!cfg.id||!cfg.secret)
+        return send(res,503,{error:'تسجيل الدخول بجوجل لسه مش مفعّل على السيرفر'});
+      const u='https://accounts.google.com/o/oauth2/v2/auth?'+
+        new URLSearchParams({client_id:cfg.id,redirect_uri:cfg.redirect,
+          response_type:'code',scope:'openid email profile',
+          state:googleState(),prompt:'select_account'});
+      res.writeHead(302,{Location:u});return res.end();
+    }
+    if(p==='/auth/google/callback'&&req.method==='GET'){
+      try{
+        if(!googleStateOk(url.searchParams.get('state')))
+          throw new Error('bad state');
+        const profile=await googleUserFromCode(url.searchParams.get('code')||'');
+        const user=await linkGoogleUser(profile);
+        const token=await makeSession(user.id);
+        res.writeHead(302,{Location:'/?google_token='+encodeURIComponent(token)});
+        return res.end();
+      }catch(e){
+        console.error('google callback',e.message);
+        res.writeHead(302,{Location:'/?google_error=1'});return res.end();
+      }
+    }
+    if(p==='/me/fpl/link'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      const b=await readBody(req);
+      const teamId=parseInt(b.teamId,10);
+      if(!teamId||teamId<1||teamId>99999999)
+        return send(res,400,{error:'اكتب رقم فريقك في فانتازي الدوري الإنجليزي (Team ID) صح'});
+      try{
+        const summary=await fplSummary(teamId);
+        await dbRun('UPDATE users SET fpl_team_id=? WHERE id=?',[teamId,user.id]);
+        return send(res,200,{ok:true,fpl:summary});
+      }catch(e){
+        return send(res,502,{error:'مش لاقي فريق برقم '+teamId+' في الفانتازي الرسمي، اتأكد من الرقم وحاول تاني'});
+      }
+    }
+    if(p==='/me/fpl'&&req.method==='GET'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      if(!user.fpl_team_id)return send(res,200,{ok:true,fpl:null});
+      try{return send(res,200,{ok:true,fpl:await fplSummary(user.fpl_team_id)});}
+      catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
+    }
+    if(p==='/me/fpl/unlink'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      await dbRun('UPDATE users SET fpl_team_id=NULL WHERE id=?',[user.id]);
+      return send(res,200,{ok:true});
+    }
     if(p==='/auth/register'&&req.method==='POST'){
       const b=await readBody(req);
       const email=String(b.email||'').trim().toLowerCase();
