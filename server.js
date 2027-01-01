@@ -827,6 +827,57 @@ async function fplGlobalRanking(meUserId){
   return {source:'fpl-official',participants:people.length,
     meLinked:!!(meUser&&meUser.fpl_team_id),me:meRow,people};
 }
+/* Easy FPL link (owner 2027-01-01: «انا عايز طريقة سهله اقولها
+   للناس»): find a team by its exact-ish name + overall rank in the
+   official Overall standings (league 314), so people who do not
+   know their Team ID can still link. Bounded search: at most 121
+   standings pages around the stated rank, 8 at a time, each page
+   cached 5 minutes. Ties on total points can push a team many
+   pages past rank/50, hence the wide window. No password ever;
+   the user confirms the found team before anything is linked. */
+const fplOverallPageCache=new Map();
+async function fplOverallPage(page){
+  const hit=fplOverallPageCache.get(page);
+  if(hit&&now()-hit.at<300000)return hit.rows;
+  const d=await fplJson('/leagues-classic/314/standings/?page_standings='+page);
+  const rows=((d.standings||{}).results)||[];
+  if(fplOverallPageCache.size>400)fplOverallPageCache.clear();
+  fplOverallPageCache.set(page,{at:now(),rows});return rows;
+}
+function fplNormName(v){
+  return String(v||'').toLowerCase()
+    .replace(/[ً-ٰٟ]/g,'').replace(/ـ/g,'')
+    .replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي')
+    .replace(/ؤ/g,'و').replace(/ئ/g,'ي')
+    .replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');
+}
+async function fplFindTeam(teamName,overallRank){
+  const want=fplNormName(teamName);
+  const center=Math.max(1,Math.floor((overallRank-1)/50)+1);
+  const lo=Math.max(1,center-60),hi=center+60;
+  const pages=[];for(let p=lo;p<=hi;p++)pages.push(p);
+  const matches=[];let searched=0;
+  for(let i=0;i<pages.length;i+=8){
+    const batch=await Promise.all(pages.slice(i,i+8).map(async p=>{
+      try{return await fplOverallPage(p);}catch(e){return[];}}));
+    searched+=batch.length;
+    for(const rows of batch)for(const r of rows){
+      const name=fplNormName(r.entry_name);
+      if(name===want||(want.length>=4&&name.includes(want)))
+        matches.push({entry:+r.entry,teamName:r.entry_name||'',
+          manager:r.player_name||'',total:r.total!=null?r.total:null,
+          gwPoints:r.event_total!=null?r.event_total:null,
+          rank:r.rank!=null?r.rank:null,
+          lastRank:r.last_rank!=null?r.last_rank:null,
+          exact:name===want});
+    }
+  }
+  const seen=new Set();
+  const out=matches.filter(m=>!seen.has(m.entry)&&seen.add(m.entry))
+    .sort((a,b)=>(b.exact-a.exact)||((a.rank||1e12)-(b.rank||1e12)))
+    .slice(0,20);
+  return {matches:out,searchedPages:searched,centerPage:center};
+}
 async function fplLeagueStandings(teamId,kind,leagueId,page){
   /* Only leagues the linked team actually belongs to (checked against
      its own entry), one public standings page at a time (50 rows).
@@ -3344,6 +3395,25 @@ const server=http.createServer(async(req,res)=>{
         return send(res,200,{ok:true,fpl:summary});
       }catch(e){
         return send(res,502,{error:'مش لاقي فريق برقم '+teamId+' في الفانتازي الرسمي، اتأكد من الرقم وحاول تاني'});
+      }
+    }
+    if(p==='/me/fpl/find'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      const b=await readBody(req);
+      const teamName=String(b.teamName||'').trim();
+      const overallRank=parseInt(String(b.overallRank||'').replace(/[^\d]/g,''),10);
+      if(teamName.length<2)
+        return send(res,400,{error:'اكتب اسم فريقك زي ما هو مكتوب في الفانتازي بالظبط'});
+      if(!overallRank||overallRank<1||overallRank>30000000)
+        return send(res,400,{error:'اكتب ترتيبك العالمي الحالي في الفانتازي (هتلاقيه في صفحة نقطك)'});
+      try{
+        const found=await fplFindTeam(teamName,overallRank);
+        return send(res,200,{ok:true,...found,
+          message:found.matches.length?null:
+            'مش لاقي فريق بالاسم ده حوالين ترتيبك، راجع اسم الفريق والترتيب العالمي وحاول تاني'});
+      }catch(e){
+        return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});
       }
     }
     if(p==='/me/fpl'&&req.method==='GET'){
