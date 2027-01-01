@@ -1628,7 +1628,16 @@ window.findFplTeam=async function(){
 };
 function fplBoxHtml(){
   fetchFpl();
-  if(!fplData)return `<p class="note">اربط فريقك الرسمي من غير باسورد خالص، بطريقتين:</p>
+  if(!fplData)return `<p class="note"><b>🔐 الدخول الموثق بالإيميل والباسورد:</b><br>
+    ادخل بإيميل وباسورد حسابك في الفانتازي الرسمي عشان نثبت إن الفريق بتاعك ونقدر ننفذ خطتك على حسابك بتأكيد منك.
+    الباسورد بيتبعت مشفر ومش بيتحفظ عندنا أبدًا. حماية موقع الدوري الإنجليزي ممكن تمنع الدخول من السيرفر وتطلب تحقق متصفح.</p>
+    <label>إيميل الفانتازي الرسمي</label>
+    <input id="fplLoginEmail" type="email" autocomplete="username" placeholder="name@example.com" dir="ltr">
+    <label>باسورد الفانتازي الرسمي</label>
+    <input id="fplLoginPassword" type="password" autocomplete="current-password" placeholder="••••••••" dir="ltr">
+    <button class="btn gold small mt" onclick="loginFpl()">🔐 ادخل ووثّق فريقي</button>
+    <p class="note mt">أو اربط للعرض بس من غير توثيق:</p>
+    <p class="note">الربط برقم الفريق أو الاسم والترتيب للعرض بس و<b>غير موثق</b>، لأن البيانات دي عامة:</p>
     <p class="note mt"><b>الطريقة السهلة — مش عارف رقم فريقك؟</b><br>
     اكتب اسم فريقك زي ما هو مكتوب في الفانتازي وترتيبك العالمي الحالي
     (هتلاقيه في صفحة نقطك)، وهنلاقي فريقك وانت تأكد قبل الربط.</p>
@@ -1649,7 +1658,7 @@ function fplBoxHtml(){
     (!f.gameweek||c.stopEvent>=f.gameweek));
   const leagues=(f.leagues||[]).map(l=>`<button class="btn ghost small" style="display:block;width:100%;text-align:right;margin-top:6px" onclick="openFplLeague('${l.kind}',${l.id})">${l.kind==='h2h'?'⚔️':'🏆'} ${esc(l.name)} — ترتيبك ${l.rank!=null?l.rank:'—'}${l.rankCount?' من '+l.rankCount:''}${l.points!=null?' · نقطك '+l.points:''}</button>`).join('');
   const rounds=(f.rounds||[]).slice().reverse().map(r=>`<div class="note">جولة ${r.event}: <b>${r.points}</b> نقطة · المجموع ${r.totalPoints} · ترتيبك العالمي ${r.overallRank||'—'}${r.transfers?' · ترانسفير '+r.transfers+(r.transfersCost?' (خصم '+r.transfersCost+')':''):''}</div>`).join('');
-  return `<p class="note">مربوط بفريق <b>${esc(f.teamName)}</b> (${esc(f.manager)}) ·
+  return `<p class="note">${f.verified?'✅ <b>موثق بالدخول الرسمي</b>':'⚠️ <b>غير موثق</b> — مربوط للعرض بس'}<br>مربوط بفريق <b>${esc(f.teamName)}</b> (${esc(f.manager)}) ·
     نقط الجولة ${f.gameweek} الرسمية: <b>${f.gwPoints!=null?f.gwPoints:'—'}</b> ·
     المجموع الرسمي: <b>${f.totalPoints!=null?f.totalPoints:'—'}</b>${f.overallRank?' · ترتيبك العالمي '+f.overallRank:''}<br>
     ${f.teamValue!=null?'قيمة فريقك '+f.teamValue+' · البنك '+(f.bank!=null?f.bank:'—')+' · ':''}${f.totalTransfers!=null?'ترانسفيراتك '+f.totalTransfers+' · ':''}
@@ -1672,6 +1681,27 @@ window.linkFpl=async function(givenId){
     fplData=d.fpl;fplFind=null;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
     toast('اتربط فريقك الرسمي ⚽ '+((d.fpl&&d.fpl.teamName)||''));
   }catch(e){toast((e&&e.message)||'مش قادر أربط الفريق');}
+};
+window.loginFpl=async function(){
+  const email=(($('#fplLoginEmail')||{}).value||'').trim();
+  const pwEl=$('#fplLoginPassword');const password=(pwEl||{}).value||'';
+  if(!email||!password){toast('اكتب إيميل وباسورد الفانتازي الرسمي');return;}
+  try{
+    const d=await apiFetch('/me/fpl/login',{method:'POST',body:{email,password}});
+    if(pwEl)pwEl.value='';
+    fplData=d.fpl;fplFind=null;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
+    toast('اتوثق فريقك الرسمي ✅ '+((d.fpl&&d.fpl.teamName)||''));
+  }catch(e){if(pwEl)pwEl.value='';toast((e&&e.message)||'الدخول الرسمي ما كملش');}
+};
+window.applyFplPlan=async function(){
+  const st=fplPlanStats();
+  if(!confirm('تنفيذ الخطة على حسابك الرسمي في الفانتازي؟ الخصم '+st.hit+' نقطة، و'+st.transfers+' ترانسفير. مش هيتنفذ غير بتأكيدك ده.'))return;
+  try{
+    await fplSavePlan();
+    const d=await apiFetch('/me/fpl/apply-plan',{method:'POST',body:{confirm:true,expectedHit:st.hit}});
+    toast(d.message||'اتنفذت الخطة على حسابك الرسمي ✅');
+    fplData=undefined;fplPlan=null;fplPlanLoaded=false;fetchFpl();render();
+  }catch(e){toast((e&&e.message)||'مش قادر أنفذ الخطة دلوقتي');}
 };
 window.unlinkFpl=async function(){
   try{await apiFetch('/me/fpl/unlink',{method:'POST',body:{}});fplData=null;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
@@ -1850,7 +1880,7 @@ function fplPlannerHtml(){
     <p class="note">ديدلاين الجولة الجاية: <b>${dlTxt}</b> · البنك (تقدير بسعر البيع الحالي) <b>${st.bank}</b> ·
     ترانسفيرات مجانية (تقدير): <b>${st.ft}</b> · ترانسفيرات الخطة: <b>${st.transfers}</b>${st.hit?' · خصم <b>'+st.hit+'</b> نقطة':' · من غير خصم'}<br>
     ${st.transfers?'بره: '+st.out.map(esc).join('، ')+' ← جوه: '+st.inn.map(esc).join('، ')+'<br>':''}
-    دي خطة تخطيط عندنا بس، <b>مش بتتبعت لحسابك الرسمي</b> ولا بنطلب باسوردك أبدًا. نفّذها بنفسك على موقع الفانتازي قبل الديدلاين.</p>
+    ${f.verified?'انت موثق بالدخول الرسمي، تقدر تنفذ الخطة على حسابك الرسمي بزرار التنفيذ وبعد تأكيد الخصم.':'دي خطة تخطيط عندنا بس و<b>مش بتتبعت لحسابك الرسمي</b> لأن ربطك غير موثق. وثّق بالدخول بالإيميل والباسورد أو نفّذها بنفسك على موقع الفانتازي قبل الديدلاين.'}</p>
     <div style="background:linear-gradient(#14532d,#166534);border-radius:14px;padding:10px 6px">
       ${row(1)}${row(2)}${row(3)}${row(4)}
       <div style="border-top:1px dashed rgba(255,255,255,.4);margin-top:8px;padding-top:4px">
@@ -1865,6 +1895,7 @@ function fplPlannerHtml(){
         ${chips.map(c=>`<option value="${c.name}" ${fplPlan.chip===c.name?'selected':''}>${chipName(c.name)}</option>`).join('')}
       </select>
       <button class="btn gold small" onclick="fplSavePlan()">💾 احفظ الخطة</button>
+      ${f.verified?'<button class="btn gold small" onclick="applyFplPlan()">🚀 نفّذ على حسابي الرسمي</button>':''}
       <button class="btn ghost small" onclick="fplResetPlan()">↩️ ارجع للرسمي</button>
     </div>
     ${fplPlan.saved?'<p class="note">فيه خطة محفوظة على السيرفر للجولة دي ✅</p>':''}
