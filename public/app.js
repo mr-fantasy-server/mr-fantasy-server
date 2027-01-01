@@ -121,6 +121,27 @@ function startSession(email){
 }
 function initAuth(){
   try{
+    const qp=new URLSearchParams(location.search);
+    if(qp.get('google_error')){authError='تسجيل الدخول بجوجل ما كملش، حاول تاني أو ادخل بالإيميل والباسورد';
+      history.replaceState(null,'',location.pathname);}
+    const gt=qp.get('google_token');
+    if(gt){
+      history.replaceState(null,'',location.pathname);
+      localStorage.setItem(SESSION_KEY,JSON.stringify({email:'',token:gt,server:true,apiBase:apiBase(),at:Date.now()}));
+      apiFetch('/me/profile').then(d=>{
+        const u=(d&&d.user)||{};
+        currentUser=u.email||'';
+        currentProfile={name:u.name||'',avatar:u.avatar||'',claimedParticipant:u.claimedParticipant||'',basePts:u.basePts!=null?u.basePts:null};
+        saveProfileLocal();
+        localStorage.setItem(SESSION_KEY,JSON.stringify({email:currentUser,token:gt,server:true,apiBase:apiBase(),at:Date.now()}));
+        claimLegacyData(currentUser);loadUserPrefs();pullSync();render();
+        toast('دخلت بجوجل 👑 أهلًا بيك في Mr. Fantasy');
+      }).catch(()=>{localStorage.removeItem(SESSION_KEY);currentUser=null;
+        authError='تسجيل الدخول بجوجل ما كملش، حاول تاني';render();});
+      currentUser=null;return;
+    }
+  }catch(e){}
+  try{
     const s=JSON.parse(localStorage.getItem(SESSION_KEY));
     if(s&&s.email&&s.server&&s.token&&apiBase()){currentUser=s.email;loadProfileLocal();loadUserPrefs();return;}
   }catch(e){}
@@ -598,7 +619,16 @@ function claimBoxHtml(){
     <div class="flex mt"><input id="claimCodeInput" dir="ltr" style="flex:1;min-width:180px" placeholder="MRF-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
     <button class="btn gold small" onclick="claimParticipant()">ربط حسابي بصفّي</button></div></div>`;
 }
+let googleEnabled=null;
+function fetchGoogleConfig(){
+  if(googleEnabled!==null)return;
+  googleEnabled=false;
+  fetch(apiBase()+'/auth/google/config').then(r=>r.json())
+    .then(d=>{if(d&&d.enabled){googleEnabled=true;if(!currentUser)render();}})
+    .catch(()=>{});
+}
 function renderAuth(){
+  fetchGoogleConfig();
   const reg=authMode==='register';
   const forgot=authMode==='forgot', reset=authMode==='reset';
   const hasAccounts=Object.keys(loadAccounts()).length>0;
@@ -659,6 +689,7 @@ function renderAuth(){
         <button type="button" class="btn gold authGo" ${authBusy?'disabled':''} onclick="resetWithRecovery()">غيّر الباسورد بكود الاستعادة ⚽</button>
         <div>لو ما معكش أي كود، كلم صاحب الدوري وهو يبعتلك كود دخول مؤقت على الخاص.</div>
       </div>`:''}
+      ${googleEnabled&&!forgot&&!reset?`<button type="button" class="btn ghost authGo" onclick="location.href=apiBase()+'/auth/google/start'">🔐 الدخول بجوجل على طول</button>`:''}
       ${!forgot&&!reset?`<button type="button" class="forgotLink" onclick="setAuthMode('forgot')">نسيت الرقم السري؟</button>`
         :`<button type="button" class="forgotLink" onclick="setAuthMode('login')">رجوع لتسجيل الدخول</button>`}
       <p class="note authNote">${hasAccounts?'':'أول مرة هنا؟ اعمل حساب جديد بالإيميل والباسورد. '}
@@ -1544,6 +1575,66 @@ window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-com
   const c=comp(),s=getState(c);
   tab=!isComplete(c,s)?'transfers':'points';
   render();refreshData(false);refreshLeagueScoring(id,true);fetchMyRounds(id,true);if(isCafcc(c))refreshCafccLive(false);};
+
+/* ---- Official FPL link (Team ID only, no password ever) ---- */
+let fplData=undefined; /* undefined=not fetched, null=not linked */
+function fetchFpl(){
+  if(fplData!==undefined||!hasServerSession())return;
+  fplData=null;
+  apiFetch('/me/fpl').then(d=>{fplData=(d&&d.fpl)||null;render();}).catch(()=>{});
+}
+function fplBoxHtml(){
+  fetchFpl();
+  if(!fplData)return `<p class="note">اربط فريقك الرسمي برقم الفريق بس، من غير باسورد خالص. هتلاقي الرقم في لينك فريقك على موقع الفانتازي: fantasy.premierleague.com/entry/<b>الرقم</b>/event/... الرقم اللي بعد entry هو رقم فريقك.</p>
+    <label>رقم فريقك في الفانتازي (Team ID)</label>
+    <input id="fplTeamId" type="number" inputmode="numeric" placeholder="مثال: 1234567" dir="ltr">
+    <button class="btn gold small mt" onclick="linkFpl()">اربط فريقي الرسمي ⚽</button>`;
+  const f=fplData;
+  return `<p class="note">مربوط بفريق <b>${esc(f.teamName)}</b> (${esc(f.manager)}) ·
+    نقط الجولة ${f.gameweek} الرسمية: <b>${f.gwPoints!=null?f.gwPoints:'—'}</b> ·
+    المجموع الرسمي: <b>${f.totalPoints!=null?f.totalPoints:'—'}</b>${f.overallRank?' · ترتيبك العالمي '+f.overallRank:''}<br>
+    دي نقط الفانتازي الرسمي لوحدها، مش بتتخلط بنقط Mr. Fantasy ولا ترتيبه.</p>
+    <div class="flex mt"><button class="btn gold small" onclick="importFplSquad()">استورد تشكيلتي لقسم الإنجليزي ⬇️</button>
+    <button class="btn ghost small" onclick="fplData=undefined;fetchFpl();render()">حدّث النقط</button>
+    <button class="btn danger small" onclick="unlinkFpl()">فك الربط</button></div>`;
+}
+window.linkFpl=async function(){
+  const id=parseInt((($('#fplTeamId')||{}).value||''),10);
+  if(!id){toast('اكتب رقم فريقك في الفانتازي الأول');return;}
+  try{
+    const d=await apiFetch('/me/fpl/link',{method:'POST',body:{teamId:id}});
+    fplData=d.fpl;render();
+    toast('اتربط فريقك الرسمي ⚽ '+((d.fpl&&d.fpl.teamName)||''));
+  }catch(e){toast((e&&e.message)||'مش قادر أربط الفريق');}
+};
+window.unlinkFpl=async function(){
+  try{await apiFetch('/me/fpl/unlink',{method:'POST',body:{}});fplData=null;render();
+    toast('اتفك ربط الفانتازي الرسمي');}catch(e){toast('مش قادر أفك الربط دلوقتي');}
+};
+window.importFplSquad=function(){
+  const f=fplData;if(!f||!f.picks||!f.picks.length){toast('مفيش تشكيلة مستوردة لسه');return;}
+  if(f.nextDeadline&&Date.now()>Date.parse(f.nextDeadline)){
+    toast('الديدلاين قفل، الاستيراد يملأ فريقك قبل الديدلاين بس ومش بيغيّر حاجة بعد القفل');return;}
+  const c=DATA.competitions.find(x=>x.id==='epl');
+  const byFpl=new Map(c.players.filter(pl=>pl.fplId!=null).map(pl=>[+pl.fplId,pl]));
+  const matched=[],unmatched=[];
+  f.picks.slice().sort((a,b)=>a.position-b.position).forEach(pk=>{
+    const pl=byFpl.get(+pk.element);
+    if(pl)matched.push({pl,pk});else unmatched.push(pk.name);});
+  if(matched.length<11){toast('اللي اتطابق '+matched.length+' بس، مش هملأ فريق ناقص. اللي ما اتطابقش: '+unmatched.join('، '));return;}
+  const s=getState(c);
+  s.squad=matched.map(m=>m.pl.id);
+  s.xi=matched.filter(m=>m.pk.position<=11).map(m=>m.pl.id);
+  s.bench=matched.filter(m=>m.pk.position>11).map(m=>m.pl.id);
+  const cap=matched.find(m=>m.pk.isCaptain),vice=matched.find(m=>m.pk.isVice);
+  s.captain=cap?cap.pl.id:null;s.vice=vice?vice.pl.id:null;
+  s.buy={};matched.forEach(m=>{s.buy[m.pl.id]=m.pk.sellingPrice!=null?m.pk.sellingPrice:m.pl.price;});
+  s.bank=round1(100-matched.reduce((a,m)=>a+s.buy[m.pl.id],0));
+  saveState(s,'epl');
+  toast('استوردت تشكيلتك الرسمية لقسم الإنجليزي ✅ ('+matched.length+' لاعب)'+
+    (unmatched.length?' — ما اتطابقش: '+unmatched.join('، '):''));
+  render();
+};
 function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
@@ -1551,6 +1642,8 @@ function settingsHtml(inPicker){
     <label class="btn ghost small avatarBtn">غيّر صورتك<input type="file" accept="image/*" hidden onchange="pickAvatar(this)"></label></div>
     <label>الاسم</label><input id="profileName" type="text" value="${esc(currentProfile.name||'')}" placeholder="اسمك في الدوري">
     <button class="btn gold small mt" onclick="saveProfile()">حفظ الاسم والصورة</button></div>
+  <div class="accountBox" style="display:block"><b>⚽ ربط فانتازي الدوري الإنجليزي الرسمي (FPL)</b>
+    ${fplBoxHtml()}</div>
   <div class="accountBox" style="display:block"><b>🔑 كود الاستعادة الشخصي</b>
     <p class="note">لو ما حفظتش الكود اللي ظهر وقت إنشاء الحساب، اعمل كود جديد بباسوردك الحالي واحفظه عندك. الكود الجديد يلغي القديم.</p>
     <label>باسوردك الحالي</label>
