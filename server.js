@@ -683,10 +683,17 @@ async function authUser(req){
    Mr. Fantasy points or standings. */
 const FPL_BASE='https://fantasy.premierleague.com/api';
 let fplBootstrapCache={at:0,data:null};
-async function fplJson(pathname){
-  const r=await fetch(FPL_BASE+pathname,{headers:{'User-Agent':'MrFantasy/4.2'}});
-  if(!r.ok)throw new Error('FPL '+r.status);
-  return r.json();
+async function fplJson(pathname,timeoutMs){
+  /* Hard timeout so a slow official API never leaves the UI hanging
+     on «جار تحميل» (owner 2027-01-02: «سنه عشان يحمل!»). */
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),timeoutMs||7000);
+  try{
+    const r=await fetch(FPL_BASE+pathname,
+      {headers:{'User-Agent':'MrFantasy/4.4'},signal:ctrl.signal});
+    if(!r.ok)throw new Error('FPL '+r.status);
+    return await r.json();
+  }finally{clearTimeout(timer);}
 }
 async function fplBootstrap(){
   if(fplBootstrapCache.data&&now()-fplBootstrapCache.at<600000)
@@ -848,11 +855,16 @@ const fplOverallPageCache=new Map();
 async function fplOverallPage(page){
   const hit=fplOverallPageCache.get(page);
   if(hit&&now()-hit.at<300000)return hit.rows;
-  const d=await fplJson('/leagues-classic/314/standings/?page_standings='+page);
-  const rows=((d.standings||{}).results)||[];
-  if(fplOverallPageCache.size>400)fplOverallPageCache.clear();
-  fplOverallPageCache.set(page,{at:now(),rows,hasNext:!!(d.standings||{}).has_next});
-  return rows;
+  try{
+    const d=await fplJson('/leagues-classic/314/standings/?page_standings='+page,6000);
+    const rows=((d.standings||{}).results)||[];
+    if(fplOverallPageCache.size>400)fplOverallPageCache.clear();
+    fplOverallPageCache.set(page,{at:now(),rows,hasNext:!!(d.standings||{}).has_next});
+    return rows;
+  }catch(e){
+    if(hit)return hit.rows; /* stale page beats a hanging spinner */
+    throw e;
+  }
 }
 /* Full official Overall ranking for everyone (owner 2027-01-02:
    «مش لازم الناس تكون منزله اعرض كله»): page through the whole
@@ -885,11 +897,16 @@ async function fplOverallStandings(meTeamId,page,mine){
       }
     }catch(err){/* fall through to the requested page */}
   }
-  const rows=await fplOverallPage(pg);
+  /* First load must show page 1 immediately: fetch rows and the
+     linked entry in parallel, never search the user's tie block
+     unless mine=1 was explicitly requested. */
+  const [rows,meEntry]=await Promise.all([
+    fplOverallPage(pg),
+    meTeamId?fplEntryCached(+meTeamId).catch(()=>null):Promise.resolve(null)]);
   const hit=fplOverallPageCache.get(pg);
   let me=null;
-  if(meTeamId){
-    try{const e=await fplEntryCached(+meTeamId);
+  if(meTeamId&&meEntry){
+    try{const e=meEntry;
       const rank=e.summary_overall_rank||null;
       const overall=(e.leagues&&e.leagues.classic||[]).find(l=>+l.id===314);
       me={entry:+meTeamId,teamName:e.name||'',
