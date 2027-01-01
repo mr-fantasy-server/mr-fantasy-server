@@ -2948,7 +2948,7 @@ function leaguesHtml(c,s){
   const ins=insightsCache[c.id];
   return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')
     +dreamTeamHtml(c,ins)+transfersHtml(c,ins)
-    +privateLeaguesHtml(c)+leaguesHtmlInner(c,s,myPts);
+    +mergedLeaguesHtml(c,s,myPts);
 }
 /* Head-to-head league between the 18 participants, starting next round
    (GW3): 17 rounds, everyone plays everyone once, no previous results.
@@ -3025,11 +3025,8 @@ window.saveH2hScores=async function(round){
   }catch(e){toast('اتحفظت عندك كمسودة، والسيرفر هيستلمها مع المزامنة');}
   render();
 };
-function leaguesHtmlInner(c,s,myPts){
-  let h=`<div class="panel"><h3>${t().leagues}</h3><p class="note">${t().localLeagues}</p>
-  <div class="flex"><button class="btn" onclick="leagueForm('classic')">${t().createLeague}</button>
-  <button class="btn ghost" onclick="leagueForm('h2h')">${t().createH2H}</button>
-  <button class="btn ghost" onclick="joinForm()">${t().joinLeague}</button></div></div>`;
+function localLeagueBlocks(c,s,myPts){
+  let h='';
   for(const lg of s.leagues){
     const members=[{name:lg.you,pts:myPts,you:true},...lg.members].sort((a,b)=>b.pts-a.pts);
     const srvPeople=(serverLeagues[c.id]&&serverLeagues[c.id].people)||[];
@@ -3329,7 +3326,7 @@ function transfersHtml(c,ins){
         ${list(ins&&ins.mostOut,'⬇️')}</div>
     </div></div>`;
 }
-function privateLeaguesHtml(c){
+function mergedLeaguesHtml(c,s,myPts){
   const ar=settings.lang==='ar';
   const leagues=privateLeaguesCache[c.id]||[];
   const blocks=leagues.map(lg=>`<div class="mfHero">
@@ -3345,19 +3342,28 @@ function privateLeaguesHtml(c){
       <button class="btn ghost small"
       onclick="leavePrivateLeague(${lg.id})">${ar?'اخرج من الدوري'
       :'Leave league'}</button></div></div>`).join('');
-  return `<div class="mfHero"><h3>🔐 ${ar?'دورياتي الخاصة':'My private leagues'}</h3>
-    <p class="sub">${ar?'اعمل دوري بكود دعوة لصحابك، غير الترتيب العالمي'
-    :'Create an invite-code league for your friends'}</p>
+  return `<div class="mfHero"><h3>🏆 ${ar?'الدوريات مع صحابك':'Leagues with your friends'}</h3>
+    <p class="sub">${ar?'كل دورياتك في مكان واحد: اعمل دوري خاص بكود دعوة واتنافس مع صحابك، غير الترتيب العالمي. حسابك وتشكيلتك ونقطك بتتزامن مع كل اللي في الدوري على طول.'
+    :'All your leagues in one place: create an invite-code league and compete with your friends, separate from the global ranking.'}</p>
+    <div class="mfColTitle">🔐 ${ar?'دوري خاص بكود دعوة':'Private invite-code league'}</div>
     <div class="flex">
       <button class="btn gold" onclick="privateLeagueForm()">${ar
         ?'➕ اعمل دوري خاص':'➕ Create private league'}</button>
       <button class="btn ghost" onclick="joinPrivateForm()">${ar
         ?'🔑 ادخل بكود':'🔑 Join with code'}</button>
-      <button class="btn ghost" onclick="enableAlerts()">🔔 ${
-        ar?'فعّل التنبيهات':'Enable alerts'}</button>
+    </div>
+    <div class="mfColTitle mt">⚔️ ${ar?'دوري يدوي بينك وبين صحابك':'Manual league with friends'}</div>
+    <div class="flex">
+      <button class="btn ghost" onclick="leagueForm('classic')">${t().createLeague}</button>
+      <button class="btn ghost" onclick="leagueForm('h2h')">${t().createH2H}</button>
+      <button class="btn ghost" onclick="joinForm()">${t().joinLeague}</button>
+    </div>
+    <div class="flex mt">
       <button class="btn ghost" onclick="shareInvite('','')">📩 ${
         ar?'ادعي صحابك للتطبيق':'Invite friends to the app'}</button>
-    </div></div>${blocks}`;
+      <button class="btn ghost" onclick="enableAlerts()">🔔 ${
+        ar?'فعّل التنبيهات':'Enable alerts'}</button>
+    </div></div>${blocks}${localLeagueBlocks(c,s,myPts)}`;
 }
 window.privateLeagueForm=function(){
   const ar=settings.lang==='ar';
