@@ -30,14 +30,18 @@ const {createChallengeScorer,CHALLENGE_RESET_BEFORE,challengeWeekVoid,
 let challengeNowOverride=null;
 const challengeNowMs=()=>challengeNowOverride==null
   ?Date.now():challengeNowOverride;
-/* Per-section challenges (owner clarification 2026-12-22): every
-   section has its own challenge picks/points/standings, picks may
-   come from ANY section, and the same challenge subscribers appear
-   in every section's global ranking. Confederation challenge
-   standings stay private to the claimed 18. The legacy unified
-   compId 'challenges' is kept for Android 4.0, whose embedded UI
-   requests one standings endpoint in every section; its picks are
-   migrated into every section once, then sections diverge freely. */
+/* Challenges inside every section, ONE shared team (owner
+   correction 2027-01-01, superseding per-section picks): making
+   a challenge team in any section means the same team is with you
+   in every other section. Canonical store is compId 'challenges';
+   every section row mirrors it so Android 4.1's embedded
+   per-section UI reads the shared team with no APK update. Picks
+   may come from ANY section; same subscribers and one global
+   ranking in every section; points are computed once per section
+   view from the same picks, never accumulated across sections.
+   Confederation challenge standings stay private to the claimed
+   18: the cafcc mirror exists only for claimed accounts and
+   non-claimed accounts can neither write nor read it. */
 const CHALLENGE_SECTIONS=['epl','laliga','seriea','bundesliga','ligue1','cafcl','cafcc'];
 const challengeSectionOf=compId=>{
   const m=/^challenges:([a-z0-9]+)$/.exec(String(compId||''));
@@ -441,6 +445,47 @@ async function initDb(){
     }
     await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO NOTHING`,[chalSectionKey,'done',Date.now()]);
+  }
+  /* Shared challenge team migration (once only, 2027-01-01): picks
+     were independent per section; collapse to ONE team. Per user
+     the newest updated_at among canonical + section rows wins
+     (cafcc row counts only for claimed accounts, so private
+     Confederation picks never leak into the shared team of a
+     non-claimed account). Winner is written to canonical + every
+     section mirror (cafcc only if claimed) with a bumped
+     updated_at so clients pull it over stale local copies. */
+  const chalSharedKey='challenge_shared_team_2027-01-01';
+  if(!await dbGet('SELECT value FROM app_meta WHERE key=?',[chalSharedKey])){
+    const rows=await dbAll(`SELECT user_id,comp_id,state,updated_at
+      FROM states WHERE comp_id='challenges'
+      OR comp_id LIKE 'challenges:%'`);
+    const byUser=new Map();
+    for(const r of rows){
+      if(!byUser.has(r.user_id))byUser.set(r.user_id,[]);
+      byUser.get(r.user_id).push(r);
+    }
+    for(const [uid,list] of byUser){
+      const claimed=!!await claimForUser(uid);
+      const usable=list.filter(r=>claimed||r.comp_id!=='challenges:cafcc');
+      if(!usable.length)continue;
+      usable.sort((a,b)=>(b.updated_at||0)-(a.updated_at||0));
+      let store=null;try{store=JSON.parse(usable[0].state);}catch(e){}
+      store=sanitizeChallengeStore(store||{});
+      const at=Math.max(Date.now(),(usable[0].updated_at||0)+1);
+      const targets=['challenges',...CHALLENGE_SECTIONS
+        .filter(sec=>sec!=='cafcc'||claimed)
+        .map(challengeCompIdForSection)];
+      for(const compId of targets){
+        const sec=challengeSectionOf(compId);
+        await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
+          VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id)
+          DO UPDATE SET state=excluded.state,
+          updated_at=excluded.updated_at`,
+          [uid,compId,JSON.stringify(sec?{...store,section:sec}:store),at]);
+      }
+    }
+    await dbRun(`INSERT INTO app_meta(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO NOTHING`,[chalSharedKey,'done',Date.now()]);
   }
   /* Owner correction 2026-12-22 (once only, marker-guarded): سند
      الرابطي never activated his group triple, yet it was counted in
@@ -3111,6 +3156,22 @@ const server=http.createServer(async(req,res)=>{
          stored state is the user's own last synced state (PUT below
          keeps official scores merged into it), so accepting it is
          the normal sync, not a reset. */
+      /* Shared challenge team: canonical 'challenges' is the truth;
+         present it under every section key (cafcc only if claimed)
+         with a fresh updatedAt so per-section clients (Android 4.1
+         embedded UI included) pull the same team everywhere. */
+      try{
+        const canon=states.challenges;
+        if(canon){
+          const claimed=!!await claimForUser(user.id);
+          for(const sec of CHALLENGE_SECTIONS){
+            if(sec==='cafcc'&&!claimed){delete states['challenges:cafcc'];continue;}
+            states['challenges:'+sec]={
+              state:{...sanitizeChallengeStore(canon.state),section:sec},
+              updatedAt:Math.max(now(),canon.updatedAt||0)};
+          }
+        }
+      }catch(e){console.error('shared challenge inject failed',e);}
       try{
         const scores=await officialH2hScores();
         if(Object.keys(scores).length){
@@ -3186,9 +3247,11 @@ const server=http.createServer(async(req,res)=>{
             updatedAt:serverNow,
             error:'تحديات الكونفدرالية للمشاركين الـ18 بس'});
         }
+        /* Shared team: deadline guard and staleness are judged
+           against the canonical store, whichever section wrote. */
         const cur=await dbGet(
           'SELECT state,updated_at FROM states WHERE user_id=? AND comp_id=?',
-          [user.id,compId]);
+          [user.id,'challenges']);
         let stored=null;
         if(cur){try{stored=JSON.parse(cur.state);}catch(e){}}
         if(cur&&clientUpdatedAt<cur.updated_at
@@ -3212,13 +3275,25 @@ const server=http.createServer(async(req,res)=>{
           :Math.max(serverNow,
             cur?Math.min(cur.updated_at,serverNow+60000):0);
         const storeToSave=chalSection?{...guard.store,section:chalSection}:guard.store;
-        await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
-          VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id)
-          DO UPDATE SET state=excluded.state,
-          updated_at=excluded.updated_at`,
-          [user.id,compId,JSON.stringify(storeToSave),effectiveUpdatedAt]);
+        /* Write canonical + every section mirror (cafcc only for
+           claimed accounts) so the same team appears in all
+           sections, Android 4.1 embedded UI included. */
+        const claimedAcct=!!await claimForUser(user.id);
+        const mirrorTargets=['challenges',...CHALLENGE_SECTIONS
+          .filter(sec=>sec!=='cafcc'||claimedAcct)
+          .map(challengeCompIdForSection)];
+        for(const target of mirrorTargets){
+          const sec=challengeSectionOf(target);
+          await dbRun(`INSERT INTO states(user_id,comp_id,state,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(user_id,comp_id)
+            DO UPDATE SET state=excluded.state,
+            updated_at=excluded.updated_at`,
+            [user.id,target,
+             JSON.stringify(sec?{...guard.store,section:sec}:guard.store),
+             effectiveUpdatedAt]);
+        }
         await recomputeChallengesSafe(true,compId);
-        if(!chalSection&&guard.applied){
+        if(false&&!chalSection&&guard.applied){
           /* Android 4.0 writes the legacy unified store. Mirror it
              into sections that have not diverged from the previous
              legacy store, so Android picks show in every section;
