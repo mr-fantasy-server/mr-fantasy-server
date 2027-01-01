@@ -851,7 +851,60 @@ async function fplOverallPage(page){
   const d=await fplJson('/leagues-classic/314/standings/?page_standings='+page);
   const rows=((d.standings||{}).results)||[];
   if(fplOverallPageCache.size>400)fplOverallPageCache.clear();
-  fplOverallPageCache.set(page,{at:now(),rows});return rows;
+  fplOverallPageCache.set(page,{at:now(),rows,hasNext:!!(d.standings||{}).has_next});
+  return rows;
+}
+/* Full official Overall ranking for everyone (owner 2027-01-02:
+   «مش لازم الناس تكون منزله اعرض كله»): page through the whole
+   FPL Overall league (314), 50 teams a page, not only teams linked
+   in Mr. Fantasy. Jump-to-my-page uses the linked entry's official
+   rank; ties can shift a team a few pages, so the UI says so. */
+async function fplOverallStandings(meTeamId,page,mine){
+  let pg=Math.min(300000,Math.max(1,parseInt(page,10)||1));
+  /* Ties push a team pages past rank/50 (Omar: rank 557218 sits on
+     the page after the estimate), so «روح لصفحتي» searches a few
+     pages around the estimate for the exact entry. */
+  if(mine&&meTeamId){
+    try{const e=await fplEntryCached(+meTeamId);
+      const rank=e.summary_overall_rank||0;
+      const est=Math.max(1,Math.floor((rank-1)/50)+1);
+      /* Omar sat 22 pages past the estimate inside a huge tie
+         block, so scan up to 80 pages forward in parallel batches;
+         pages are cached 5 minutes. Not found: land on the
+         estimate page and the UI pins his row on top. */
+      pg=est;
+      outer:
+      for(let start=est;start<=est+80;start+=16){
+        const batch=[];
+        for(let cand=start;cand<Math.min(start+16,est+81);cand++)batch.push(cand);
+        const pages=await Promise.all(batch.map(async cand=>{
+          try{return {cand,rows:await fplOverallPage(cand)};}
+          catch(e){return {cand,rows:[]};}}));
+        for(const {cand,rows} of pages)
+          if(rows.some(x=>+x.entry===+meTeamId)){pg=cand;break outer;}
+      }
+    }catch(err){/* fall through to the requested page */}
+  }
+  const rows=await fplOverallPage(pg);
+  const hit=fplOverallPageCache.get(pg);
+  let me=null;
+  if(meTeamId){
+    try{const e=await fplEntryCached(+meTeamId);
+      const rank=e.summary_overall_rank||null;
+      const overall=(e.leagues&&e.leagues.classic||[]).find(l=>+l.id===314);
+      me={entry:+meTeamId,teamName:e.name||'',
+        rank,total:e.summary_overall_points!=null?e.summary_overall_points:null,
+        gwPoints:e.summary_event_points!=null?e.summary_event_points:null,
+        participants:overall&&overall.rank_count?overall.rank_count:null,
+        myPage:rank?Math.max(1,Math.floor((rank-1)/50)+1):null};
+    }catch(err){/* official unreachable: page rows still shown */}
+  }
+  return {page:pg,hasNext:hit?!!hit.hasNext:rows.length===50,me,
+    rows:rows.map(r=>({rank:r.rank,lastRank:r.last_rank,entry:r.entry,
+      teamName:r.entry_name||'',manager:r.player_name||'',
+      gwPoints:r.event_total!=null?r.event_total:null,
+      total:r.total!=null?r.total:null,
+      isMe:meTeamId!=null&&+r.entry===+meTeamId}))};
 }
 function fplNormName(v){
   return String(v||'').toLowerCase()
@@ -896,7 +949,7 @@ async function fplLeagueStandings(teamId,kind,leagueId,page){
     ...((entry.leagues||{}).h2h||[]).map(l=>({...l,kind:'h2h'}))];
   const lg=mine.find(l=>+l.id===+leagueId&&l.kind===kind);
   if(!lg)throw Object.assign(new Error('league not yours'),{status:404});
-  const pg=Math.min(200,Math.max(1,parseInt(page,10)||1));
+  const pg=Math.min(300000,Math.max(1,parseInt(page,10)||1));
   const d=await fplJson('/leagues-'+kind+'/'+leagueId+
     '/standings/?page_standings='+pg);
   const st=d.standings||{};
@@ -3732,6 +3785,14 @@ const server=http.createServer(async(req,res)=>{
         fpl.verified=!!user.fpl_verified;
         fpl.loginConfigured=!!fplSessionKey();
         return send(res,200,{ok:true,fpl});}
+      catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
+    }
+    if(p==='/me/fpl/overall'&&req.method==='GET'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      try{return send(res,200,{ok:true,overall:await fplOverallStandings(
+        user.fpl_team_id||null,url.searchParams.get('page'),
+        url.searchParams.get('mine')==='1')});}
       catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
     }
     if(p==='/me/fpl/league'&&req.method==='GET'){
