@@ -2922,12 +2922,12 @@ function leaguesHtml(c,s){
     const g=srv.global;
     const hi=g.highest,ov=g.highestOverall;
     classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'} — ${esc(challengeCompName(c))}</h3>
-      <p class="note">${g.phase!=='live'?(ar?'الجولة لسه ما بدأتش، والنقاط هتفتح مع بدايتها':'The round has not started yet — points open when it starts'):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، والنقط حية وبتتحدث على طول':'Everyone with a team in this section, live points')}</p>
+      <p class="note">${g.phase!=='live'?(ar?('الأعلى في الجولة والأفريدج من الجولة اللي فاتت'+(g.summaryRound?' (جولة '+g.summaryRound+')':'')+' لوحدها، والأعلى عمومًا بالمجموع التراكمي'):('Manager of the round and average are last round only; highest overall is cumulative')):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، ونقط الجولة لوحدها غير المجموع التراكمي':'Everyone with a team in this section; round points are separate from the cumulative total')}</p>
       ${summaryBoxesHtml(c.id,hi,ov,g.average,ar)}
       <p class="note">${ar?'ترتيبك':'Your rank'}: ${g.me?g.me.rank+' / '+g.participants:'—'}</p>
       ${people.length?`<table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th><th>${ar?'العموم':'Overall'}</th></tr>
       ${people.map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
-        `<td><b>${m.pts}</b></td><td>${m.overallPts??0}</td>`,
+        `<td><b>${m.roundPts??'—'}</b></td><td>${m.overallPts??0}</td>`,
         !!(hi&&hi.pts>0&&((hi.key&&m.key===hi.key)||m.name===hi.name)))).join('')}</table>`
       :`<p class="note">${ar?'لسه محدش عمل فريق كامل في القسم ده. اعمل فريقك وهتظهر هنا على طول.':'No complete teams here yet.'}</p>`}
       </div>`;
