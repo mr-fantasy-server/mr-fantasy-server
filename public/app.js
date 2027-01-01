@@ -1418,7 +1418,7 @@ function photoHtml(c,p,ctx){
   /* Confederation Cup: club shirt only, no player faces anywhere */
   if(isCafcc(c))return shirtHtml(p.team,small,c.id);
   if(p.photo){
-    const img=`<img class="ph" src="${esc(p.photo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=shirtHtml('${p.team}',${small?'true':'false'},'${c.id}')">`;
+    const img=`<img class="ph" src="${esc(p.photo)}" alt="" loading="${small?'lazy':'eager'}" decoding="async" referrerpolicy="no-referrer" onerror="this.onerror=null;this.outerHTML=shirtHtml('${p.team}',${small?'true':'false'},'${c.id}')">`;
     return small?`<span class="thumb">${img}</span>`:img;
   }
   return shirtHtml(p.team,small,c.id);
@@ -1469,7 +1469,7 @@ function cardHtml(c,p,opts={}){
   return `<div class="pcard${fx}"${drag} onclick="${opts.onclick||''}">
     ${opts.showPrice?`<span class="price">${fmt(price)}</span>`:''}${badge}${marks}
     ${photoHtml(c,p)}
-    <div class="nm ${live?'live':''}">${esc(p.name)}</div>
+    <div class="nm ${live?'live':''}" title="${esc(p.full||p.name)}">${esc(p.name)}</div>
     <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
     ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:(opts.pointsBaseOverride==='—'?'—':((opts.pointsBaseOverride!=null?opts.pointsBaseOverride:gwPoints(c,p))*(isCap?capMult:1)))} ${opts.pointsLabel||t().pts}</div>`:''}
   </div>`;
@@ -1717,7 +1717,21 @@ window.importFplSquad=function(){
   f.picks.slice().sort((a,b)=>a.position-b.position).forEach(pk=>{
     const pl=byFpl.get(+pk.element);
     if(pl)matched.push({pl,pk});else unmatched.push(pk.name);});
-  if(matched.length<11){toast('اللي اتطابق '+matched.length+' بس، مش هملأ فريق ناقص. اللي ما اتطابقش: '+unmatched.join('، '));return;}
+  /* Official FPL positions rule (owner correction 2027-01-02:
+     Lewis-Potter is a midfielder in FPL, not a defender here).
+     Import only a complete legal 15 (2 GK / 5 DEF / 5 MID / 3 FWD
+     by official element_type); otherwise refuse clearly and never
+     leave a broken squad with My Team / My Points locked. */
+  const need={1:2,2:5,3:5,4:3},have={1:0,2:0,3:0,4:0};
+  matched.forEach(m=>{const pos=m.pk.pos||m.pl.pos;if(have[pos]!=null)have[pos]++;});
+  const formationOk=[1,2,3,4].every(pos=>have[pos]===need[pos]);
+  if(f.picks.length!==15||matched.length!==15||!formationOk){
+    toast('الاستيراد ما كملش: لازم 15 لاعب كاملين (2 حارس و5 دفاع و5 وسط و3 هجوم) بمراكز الفانتازي الرسمي، ومش هسيبلك فريق مكسور.'+
+      (unmatched.length?' اللي ما اتطابقش عندنا: '+unmatched.join('، '):'')+
+      ' جرّب تحديث الربط وبعدين الاستيراد تاني.');
+    return;
+  }
+  matched.forEach(m=>{if(m.pk.pos)m.pl.pos=m.pk.pos;});
   const s=getState(c);
   s.squad=matched.map(m=>m.pl.id);
   s.xi=matched.filter(m=>m.pk.position<=11).map(m=>m.pl.id);
@@ -4017,6 +4031,9 @@ async function refreshData(manual){
       const fx=await fetchJson('https://fantasy.premierleague.com/api/fixtures/');
       const byId={};d.elements.forEach(e=>byId['epl-'+e.id]=e);
       c.players.forEach(p=>{const e=byId[p.id];if(e){p.price=e.now_cost/10;p.points=e.total_points;p.gwPoints=e.event_points;p.goals=e.goals_scored;p.assists=e.assists;p.news=e.news||'';p.status=e.status;
+        /* EPL positions always match official FPL element_type
+           (Lewis-Potter = midfielder, owner correction 2027-01-02) */
+        if(e.element_type)p.pos=e.element_type;if(e.team)p.team=String(e.team);
         /* keep 2026/2027-confirmed snapshot photo; never overwrite with an unverified-season PL photo */}});
       c.fixtures=fx.map(f=>({id:String(f.id),date:f.kickoff_time||'',round:f.event,home:String(f.team_h),away:String(f.team_a),
         hs:f.team_h_score,as:f.team_a_score,state:f.finished?'post':(f.started?'in':'pre'),hdiff:f.team_h_difficulty,adiff:f.team_a_difficulty}));
