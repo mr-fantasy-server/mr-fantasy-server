@@ -1624,6 +1624,78 @@ window.openFplLeague=async function(kind,id,page){
     fplLeague=d.league;render();
   }catch(e){fplLeague=null;render();toast((e&&e.message)||'مش قادر أجيب ترتيب الدوري');}
 };
+/* Full official Overall ranking (owner 2027-01-02: «مش لازم الناس
+   تكون منزله اعرض كله») + his own official leagues with his friends
+   («ودورياتي مجتش الي فيها انا وصحابي هناك»), both inside the
+   Leagues tab of the EPL section, not only in Settings. */
+let fplOverall=null; /* {loading,page,rows,hasNext,me,error} */
+window.openFplOverall=async function(page){
+  fplOverall={loading:true,page:page||1};render();
+  try{
+    const d=await apiFetch('/me/fpl/overall?page='+(page||1));
+    fplOverall=d.overall;render();
+  }catch(e){fplOverall={error:(e&&e.message)||'مش قادر أجيب الترتيب العالمي دلوقتي',page:page||1};render();}
+};
+window.openFplOverallMine=async function(){
+  fplOverall={loading:true,page:1};render();
+  try{
+    const d=await apiFetch('/me/fpl/overall?mine=1');
+    fplOverall=d.overall;render();
+  }catch(e){fplOverall={error:(e&&e.message)||'مش قادر أجيب صفحتك دلوقتي',page:1};render();}
+};
+window.fplOverallGoPage=function(){
+  const v=parseInt(String((($('#fplOverallPage')||{}).value)||'').replace(/[^\d]/g,''),10);
+  if(!v||v<1){toast('اكتب رقم صفحة صحيح');return;}
+  openFplOverall(v);
+};
+function fplOverallHtml(fg){
+  if(!fplOverall&&hasServerSession()){fplOverall={loading:true,page:1};
+    setTimeout(()=>openFplOverall(1),0);}
+  const o=fplOverall||{loading:true,page:1};
+  const me=o.me||(fg&&fg.me?{rank:fg.me.overallRank,total:fg.me.overallPts,
+    gwPoints:fg.me.gwPoints,myPage:fg.me.overallRank?Math.max(1,Math.floor((fg.me.overallRank-1)/50)+1):null}:null);
+  const head=`<h3>🌍 الترتيب العالمي FPL — كل الناس</h3>
+    <p class="note">ده ترتيب Overall الرسمي كله من الفانتازي الرسمي، كل اللي بيلعبوا فانتازي مش بس اللي منزّلين Mr. Fantasy، بنقطهم الرسمية. كل صفحة 50 فريق.</p>
+    ${me&&me.rank?`<p class="note">ترتيبك العالمي الرسمي: <b>#${me.rank.toLocaleString('en')}</b>${me.participants?' من '+me.participants.toLocaleString('en'):''} · نقطك الرسمية <b>${me.total??'—'}</b></p>`
+      :`<p class="note"><b>انت لسه مش رابط فريقك الرسمي.</b> اربطه من الإعدادات عشان نعلّم على صفك ونوديك لصفحتك على طول.</p>`}`;
+  if(o.loading)return `<div class="panel">${head}<p class="note">بجيب الترتيب العالمي الرسمي…</p></div>`;
+  if(o.error)return `<div class="panel">${head}<p class="note">${esc(o.error)}</p>
+    <button class="btn ghost small" onclick="openFplOverall(${o.page||1})">حاول تاني</button></div>`;
+  const rows=(o.rows||[]).map(r=>`<tr ${r.isMe?'style="font-weight:bold"':''}>
+    <td>${r.rank!=null?r.rank.toLocaleString('en'):'—'}</td>
+    <td style="text-align:right">${esc(r.teamName)}<br><span class="note">${esc(r.manager)}${r.isMe?' ← انت ⭐':''}</span></td>
+    <td><b>${r.gwPoints??'—'}</b></td><td>${r.total??'—'}</td></tr>`).join('');
+  return `<div class="panel">${head}
+    <p class="note">صفحة ${o.page.toLocaleString('en')}${me&&me.participants?' من حوالي '+Math.ceil(me.participants/50).toLocaleString('en')+' صفحة':''}</p>
+    ${rows?`<table><tr><th>الترتيب</th><th>الفريق والمدير</th><th>الجولة</th><th>المجموع</th></tr>${rows}</table>`
+      :'<p class="note">مفيش فرق في الصفحة دي.</p>'}
+    <div class="flex mt">
+      ${o.page>1?`<button class="btn ghost small" onclick="openFplOverall(${o.page-1})">⬅️ اللي فاتت</button>`:''}
+      ${o.hasNext?`<button class="btn ghost small" onclick="openFplOverall(${o.page+1})">اللي جاية ➡️</button>`:''}
+      ${me&&me.myPage?`<button class="btn gold small" onclick="openFplOverallMine()">⭐ روح لصفحتي</button>`:''}
+    </div>
+    <div class="flex mt">
+      <input id="fplOverallPage" type="number" inputmode="numeric" placeholder="رقم الصفحة" dir="ltr" style="max-width:140px">
+      <button class="btn ghost small" onclick="fplOverallGoPage()">روح للصفحة</button>
+    </div>
+    <p class="note">ملحوظة: تساوي النقط ممكن يزحزح فريقك صفحة أو اتنين عن صفحته المحسوبة من ترتيبه، فلو ما لقيتش نفسك جرّب اللي قبلها واللي بعدها.</p>
+  </div>`;
+}
+function fplMyLeaguesHtml(){
+  fetchFpl();
+  if(fplData===undefined||(fplData===null&&hasServerSession()))
+    return `<div class="panel"><h3>🏆 دورياتي الرسمية — أنا وصحابي</h3>
+      <p class="note">بجيب دورياتك من الفانتازي الرسمي…</p></div>`;
+  if(!fplData)return `<div class="panel"><h3>🏆 دورياتي الرسمية — أنا وصحابي</h3>
+    <p class="note"><b>انت لسه مش رابط فريقك الرسمي.</b> اربطه من الإعدادات وهتلاقي هنا كل دورياتك اللي انت وصحابك فيها بترتيبك فيها.</p></div>`;
+  const leagues=(fplData.leagues||[]).filter(l=>+l.id!==314);
+  const btns=leagues.map(l=>`<button class="btn ghost small" style="display:block;width:100%;text-align:right;margin-top:6px" onclick="openFplLeague('${l.kind}',${l.id})">${l.kind==='h2h'?'⚔️':'🏆'} ${esc(l.name)} — ترتيبك ${l.rank!=null?l.rank.toLocaleString('en'):'—'}${l.rankCount?' من '+l.rankCount.toLocaleString('en')+' مشارك':''}${l.points!=null?' · نقطك '+l.points:''}</button>`).join('');
+  return `<div class="panel"><h3>🏆 دورياتي الرسمية — أنا وصحابي (${leagues.length})</h3>
+    <p class="note">كل دورياتك في الفانتازي الرسمي، كلاسيك وواحد ضد واحد، دوس على أي دوري تشوف ترتيبه كامل وصفك مميز.</p>
+    ${btns||'<p class="note">مفيش دوريات ظاهرة في حسابك الرسمي غير الترتيب العالمي.</p>'}
+    ${fplLeagueHtml()}
+  </div>`;
+}
 let fplFind=null; /* {loading} | {matches:[...]} easy-link results */
 function fplFindHtml(){
   if(!fplFind)return '';
@@ -3319,23 +3391,12 @@ function leaguesHtml(c,s){
     :(isCafcc(c)?[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts):[]);
   let classic='';
   if(c.id==='epl'){
-    /* Owner 2027-01-01: EPL global ranking IS the official FPL
-       global ranking; no parallel our-rules ranking box here. */
+    /* Owner 2027-01-01/02: EPL global ranking IS the official FPL
+       Overall ranking for EVERYONE («مش لازم الناس تكون منزله اعرض
+       كله»), plus his own official leagues with his friends in this
+       same Leagues tab. No parallel our-rules ranking here. */
     const fg=srv&&srv.fplGlobal;
-    if(!fg){
-      classic=`<div class="panel"><h3>🌍 الترتيب العالمي FPL</h3>
-        <p class="note">جارٍ تحميل الترتيب العالمي FPL الرسمي من السيرفر…</p></div>`;
-    }else{
-      const rows=(fg.people||[]).map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
-        `<td><b>${m.gwPoints??'—'}</b></td><td>${m.overallPts??'—'}</td><td>${m.overallRank?('#'+m.overallRank.toLocaleString('en')):'—'}</td>`,false)).join('');
-      classic=`<div class="panel"><h3>🌍 الترتيب العالمي FPL</h3>
-        <p class="note">ده الترتيب العالمي الرسمي FPL بنقطهم، وكل اللي رابط فريقه عندنا مرتب بنقطه الرسمية. مفيش ترتيب تاني بنقط تانية في الإنجليزي.</p>
-        ${fg.me?`<p class="note">ترتيبك العالمي الرسمي: <b>#${fg.me.overallRank?fg.me.overallRank.toLocaleString('en'):'—'}</b> · نقطك الرسمية <b>${fg.me.overallPts??'—'}</b> · ترتيبك بين اللي رابطين عندنا: ${fg.me.rank} / ${fg.participants}</p>`
-          :`<p class="note"><b>انت لسه مش رابط فريقك الرسمي.</b> اربطه برقم فريقك من الإعدادات عشان تظهر في الترتيب العالمي FPL بنقطك وترتيبك الرسميين.</p>`}
-        ${rows?`<table><tr><th>#</th><th></th><th>الجولة</th><th>المجموع الرسمي</th><th>الترتيب العالمي</th></tr>${rows}</table>`
-          :'<p class="note">لسه محدش ربط فريقه الرسمي. اربط فريقك وهتظهر هنا على طول.</p>'}
-        </div>`;
-    }
+    classic=fplOverallHtml(fg)+fplMyLeaguesHtml();
   }else if(!isCafcc(c)&&srv&&srv.global){
     const g=srv.global;
     const hi=g.highest,ov=g.highestOverall;
