@@ -331,7 +331,10 @@ async function initDb(){
       ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_team_id INTEGER;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_plan TEXT;
-      CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;`);
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_verified INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_session_enc TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS users_fpl_verified_team_unique ON users(fpl_team_id) WHERE fpl_verified=1 AND fpl_team_id IS NOT NULL;`);
   }else{
     const ucols=(await dbAll('PRAGMA table_info(users)')).map(r=>r.name);
     if(!ucols.includes('recovery_code_hash'))
@@ -342,8 +345,14 @@ async function initDb(){
       sqlite.exec('ALTER TABLE users ADD COLUMN fpl_team_id INTEGER');
     if(!ucols.includes('fpl_plan'))
       sqlite.exec('ALTER TABLE users ADD COLUMN fpl_plan TEXT');
+    if(!ucols.includes('fpl_verified'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN fpl_verified INTEGER NOT NULL DEFAULT 0');
+    if(!ucols.includes('fpl_session_enc'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN fpl_session_enc TEXT');
     sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
       ON users(google_sub) WHERE google_sub IS NOT NULL`);
+    sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_fpl_verified_team_unique
+      ON users(fpl_team_id) WHERE fpl_verified=1 AND fpl_team_id IS NOT NULL`);
   }
   /* Owner-ordered one-time cleanup (2026-12-22): delete the «حساب تجربة»
      test account only. Guarded three ways: exact display name, not
@@ -608,7 +617,7 @@ function validAvatar(a){
 }
 const cleanName=n=>String(n||'').trim().replace(/\s+/g,' ').slice(0,40);
 function publicUser(u,claim){
-  const out={id:u.id,email:u.email,name:participantName(u.name),avatar:u.avatar||'',fplTeamId:u.fpl_team_id||null,googleLinked:!!u.google_sub};
+  const out={id:u.id,email:u.email,name:participantName(u.name),avatar:u.avatar||'',fplTeamId:u.fpl_team_id||null,fplVerified:!!u.fpl_verified,googleLinked:!!u.google_sub};
   if(claim){out.claimedParticipant=claim.name;out.basePts=claim.pts;}
   return out;
 }
@@ -965,6 +974,155 @@ function fplPlanCheck(summary,market,body){
     picks:picks.map(p=>({element:+p.element,position:+p.position,
       isCaptain:!!p.isCaptain,isVice:!!p.isVice})),
     chip,transfers,hit,bank,savedAt:now()}};
+}
+/* ---- FPL official login (email+password, secure box) ----
+   Owner approved 2027-01-01 after being told PL bot protection may
+   block server login. Password is used in memory only for the
+   official Premier League OIDC (PingOne pi.flow) attempt and is
+   NEVER stored or logged. Only encrypted tokens are stored
+   (AES-256-GCM). Key: explicit FPL_SESSION_KEY env if set
+   (32-byte hex/base64), otherwise derived via HKDF-SHA256 from
+   the existing DATABASE_URL secret with a feature-specific
+   context, so no new env step is needed in production. Rotating
+   that secret invalidates stored sessions; users log in again. Current PL flow
+   starts with a Protect SDK browser-signal screen; a server cannot
+   forge it, so login may stop there with a plain Arabic error and
+   nothing is linked. Verified link = team proven by official
+   session (/api/me/ + my-team); ID/name link stays unverified. */
+const FPL_OIDC={authority:'https://account.premierleague.com/as',
+  clientId:'bfcbaf69-aade-4c1b-8f00-c1cb8a193030',
+  redirectUri:'https://fantasy.premierleague.com/'};
+function fplSessionKey(){
+  const raw=process.env.FPL_SESSION_KEY||'';
+  if(raw){
+    let buf=null;
+    if(/^[0-9a-fA-F]{64}$/.test(raw))buf=Buffer.from(raw,'hex');
+    else{try{buf=Buffer.from(raw,'base64');}catch(e){buf=null;}}
+    return buf&&buf.length===32?buf:null;
+  }
+  const base=process.env.DATABASE_URL||'';
+  if(!base)return null;
+  return Buffer.from(crypto.hkdfSync('sha256',base,
+    'mr-fantasy-fpl-session-salt-v1','mr-fantasy:fpl-session-key:v1',32));
+}
+function fplEncryptSession(obj){
+  const key=fplSessionKey();if(!key)throw new Error('no-key');
+  const iv=crypto.randomBytes(12);
+  const c=crypto.createCipheriv('aes-256-gcm',key,iv);
+  const enc=Buffer.concat([c.update(JSON.stringify(obj),'utf8'),c.final()]);
+  return ['v1',iv.toString('base64'),c.getAuthTag().toString('base64'),
+    enc.toString('base64')].join('.');
+}
+function fplDecryptSession(text){
+  const key=fplSessionKey();if(!key||!text)return null;
+  try{
+    const [v,iv,tag,enc]=String(text).split('.');
+    if(v!=='v1')return null;
+    const d=crypto.createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'base64'));
+    d.setAuthTag(Buffer.from(tag,'base64'));
+    return JSON.parse(Buffer.concat([d.update(Buffer.from(enc,'base64')),
+      d.final()]).toString('utf8'));
+  }catch(e){return null;}
+}
+async function fplOfficialLogin(email,password){
+  if(!fplSessionKey()){
+    const e=new Error('دخول الفانتازي الرسمي لسه مش متفعل على السيرفر، اربط برقم فريقك للعرض دلوقتي');
+    e.code='FPL_LOGIN_NOT_CONFIGURED';throw e;}
+  const verifier=crypto.randomBytes(32).toString('base64url');
+  const challenge=crypto.createHash('sha256').update(verifier)
+    .digest('base64url');
+  const q=new URLSearchParams({client_id:FPL_OIDC.clientId,
+    response_type:'code',scope:'openid profile email offline_access',
+    redirect_uri:FPL_OIDC.redirectUri,response_mode:'pi.flow',
+    code_challenge:challenge,code_challenge_method:'S256'});
+  let step;
+  try{
+    const r=await fetch(FPL_OIDC.authority+'/authorize?'+q,
+      {headers:{'User-Agent':'Mozilla/5.0','Accept':'application/json'}});
+    if(!r.ok)throw new Error('oidc '+r.status);
+    step=await r.json();
+  }catch(e){
+    const err=new Error('موقع الدوري الإنجليزي مش بيرد على الدخول دلوقتي، حاول كمان شوية');
+    err.code='FPL_LOGIN_UNREACHABLE';throw err;}
+  /* DaVinci flow: walk screens. A Protect SDK screen needs a real
+     browser signal we cannot and will not forge. Username/password
+     screens (if PL ever serves them to pi.flow) are answered in
+     memory only; the password variable dies with this call. */
+  for(let i=0;i<8;i++){
+    const text=JSON.stringify(step||{});
+    if(step&&step.code&&step.state!==undefined||step&&step.authorization_code){
+      const code=step.code||step.authorization_code;
+      const tr=await fetch(FPL_OIDC.authority+'/token',{method:'POST',
+        headers:{'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({grant_type:'authorization_code',code,
+          redirect_uri:FPL_OIDC.redirectUri,client_id:FPL_OIDC.clientId,
+          code_verifier:verifier})});
+      if(!tr.ok)break;
+      const tok=await tr.json();
+      if(tok.access_token)return{accessToken:tok.access_token,
+        refreshToken:tok.refresh_token||null,
+        expiresAt:now()+((tok.expires_in||3600)*1000)};
+      break;
+    }
+    if(/protectsdk/i.test(text)){
+      const e=new Error('حماية موقع الدوري الإنجليزي منعت الدخول من السيرفر وطلبت تحقق متصفح، فالدخول بالإيميل والباسورد مش شغال من عندنا دلوقتي. اربط برقم فريقك أو اسم فريقك وترتيبك للعرض، وده غير موثق');
+      e.code='FPL_LOGIN_BOT_PROTECTION';throw e;}
+    const fields=[];
+    const walk=v=>{if(!v||typeof v!=='object')return;
+      if(v.propertyName)fields.push(String(v.propertyName));
+      Object.values(v).forEach(walk);};
+    walk(step&&step.screen);
+    const params={};
+    let answered=false;
+    for(const f of fields){
+      if(/user|email|login/i.test(f)){params[f]=email;answered=true;}
+      if(/pass/i.test(f)){params[f]=password;answered=true;}
+    }
+    if(!answered)break;
+    const href=step._links&&step._links.self&&step._links.self.href;
+    if(!href)break;
+    const r=await fetch(href,{method:'POST',
+      headers:{'Content-Type':'application/json','Accept':'application/json',
+        'User-Agent':'Mozilla/5.0'},
+      body:JSON.stringify({id:step.id,interactionId:step.interactionId,
+        eventName:'continue',parameters:params})});
+    if(!r.ok)break;
+    step=await r.json().catch(()=>null);
+    if(!step)break;
+  }
+  const e=new Error('الدخول الرسمي ما كملش، اتأكد من الإيميل والباسورد أو حماية الموقع منعتنا. مفيش حاجة اتحفظت');
+  e.code='FPL_LOGIN_FAILED';throw e;
+}
+async function fplAccessToken(user){
+  const sess=fplDecryptSession(user.fpl_session_enc);
+  if(!sess)throw new Error('no-session');
+  if(sess.accessToken&&sess.expiresAt&&sess.expiresAt>now()+60000)
+    return sess.accessToken;
+  if(!sess.refreshToken)throw new Error('session-expired');
+  const tr=await fetch(FPL_OIDC.authority+'/token',{method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'refresh_token',
+      refresh_token:sess.refreshToken,client_id:FPL_OIDC.clientId})});
+  if(!tr.ok)throw new Error('session-expired');
+  const tok=await tr.json();
+  const next={accessToken:tok.access_token,
+    refreshToken:tok.refresh_token||sess.refreshToken,
+    expiresAt:now()+((tok.expires_in||3600)*1000)};
+  await dbRun('UPDATE users SET fpl_session_enc=? WHERE id=?',
+    [fplEncryptSession(next),user.id]);
+  return next.accessToken;
+}
+async function fplAuthedJson(user,pathname,opts){
+  const token=await fplAccessToken(user);
+  const r=await fetch(FPL_BASE+pathname,{method:(opts&&opts.method)||'GET',
+    headers:{'User-Agent':'MrFantasy/4.2',
+      'X-API-Authorization':'Bearer '+token,
+      ...(opts&&opts.body?{'Content-Type':'application/json'}:{})},
+    body:opts&&opts.body?JSON.stringify(opts.body):undefined});
+  const data=await r.json().catch(()=>null);
+  if(!r.ok){const e=new Error('FPL official '+r.status);
+    e.status=r.status;e.data=data;throw e;}
+  return data;
 }
 /* ---- Google sign-in (OAuth 2.0 authorization code) ----
    Needs GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in Vercel env vars
@@ -3391,10 +3549,100 @@ const server=http.createServer(async(req,res)=>{
         return send(res,400,{error:'اكتب رقم فريقك في فانتازي الدوري الإنجليزي (Team ID) صح'});
       try{
         const summary=await fplSummary(teamId);
-        await dbRun('UPDATE users SET fpl_team_id=? WHERE id=?',[teamId,user.id]);
+        const keepVerified=user.fpl_verified&&+user.fpl_team_id===teamId;
+        await dbRun(`UPDATE users SET fpl_team_id=?,
+          fpl_verified=?,fpl_session_enc=? WHERE id=?`,
+          [teamId,keepVerified?1:0,
+           keepVerified?user.fpl_session_enc:null,user.id]);
+        summary.verified=!!keepVerified;
+        summary.loginConfigured=!!fplSessionKey();
         return send(res,200,{ok:true,fpl:summary});
       }catch(e){
         return send(res,502,{error:'مش لاقي فريق برقم '+teamId+' في الفانتازي الرسمي، اتأكد من الرقم وحاول تاني'});
+      }
+    }
+
+    if(p==='/me/fpl/login'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      const b=await readBody(req);
+      const email=String(b.email||'').trim().toLowerCase();
+      let password=String(b.password||'');
+      if(rateLimited('fpl-login:'+req.socket.remoteAddress+':'+user.id))
+        return send(res,429,{error:'محاولات دخول كتير، استنى شوية وحاول تاني'});
+      if(!validEmail(email)||!password)
+        return send(res,400,{error:'اكتب إيميل وباسورد حسابك في الفانتازي الرسمي'});
+      try{
+        const sess=await fplOfficialLogin(email,password);
+        password='';
+        const enc=fplEncryptSession(sess);
+        const probe={...user,fpl_session_enc:enc};
+        const me=await fplAuthedJson(probe,'/me/');
+        const entryId=+(me&&me.player&&me.player.entry)||
+          +(me&&me.entry)||0;
+        if(!entryId)throw new Error('no-entry');
+        const other=await dbGet(`SELECT id FROM users
+          WHERE fpl_team_id=? AND fpl_verified=1 AND id<>?`,
+          [entryId,user.id]);
+        if(other)return send(res,409,{error:'الفريق ده مربوط وموثق بحساب تاني عندنا'});
+        await dbRun(`UPDATE users SET fpl_team_id=?,fpl_verified=1,
+          fpl_session_enc=? WHERE id=?`,[entryId,enc,user.id]);
+        const summary=await fplSummary(entryId);
+        summary.verified=true;summary.loginConfigured=true;
+        return send(res,200,{ok:true,fpl:summary});
+      }catch(e){
+        password='';
+        const status=e.code==='FPL_LOGIN_NOT_CONFIGURED'?503:
+          e.code==='FPL_LOGIN_BOT_PROTECTION'?502:401;
+        return send(res,status,{error:e.message,code:e.code||null});
+      }
+    }
+    if(p==='/me/fpl/apply-plan'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      if(!user.fpl_verified||!user.fpl_session_enc)
+        return send(res,403,{error:'تنفيذ الخطة على حسابك الرسمي محتاج دخول موثق بالإيميل والباسورد الأول'});
+      const b=await readBody(req);
+      if(b.confirm!==true)
+        return send(res,400,{error:'لازم تأكد تنفيذ الخطة على حسابك الرسمي الأول'});
+      try{
+        const summary=await fplSummary(user.fpl_team_id);
+        if(summary.nextDeadline&&now()>Date.parse(summary.nextDeadline))
+          return send(res,400,{error:'ديدلاين الجولة قفل، مش هننفذ حاجة'});
+        let plan=null;
+        try{plan=user.fpl_plan?JSON.parse(user.fpl_plan):null;}catch(e){}
+        if(!plan||plan.teamId!==user.fpl_team_id||
+          plan.gameweek!==summary.nextGameweek)
+          return send(res,400,{error:'احفظ خطة للجولة الجاية الأول'});
+        if(b.expectedHit!=null&&+b.expectedHit!==+plan.hit)
+          return send(res,409,{error:'خصم الخطة اتغير وبقى '+plan.hit+' نقطة، راجع الخطة وأكد تاني'});
+        const orig=new Map((summary.picks||[]).map(x=>[x.element,x]));
+        const cur=new Set(plan.picks.map(x=>x.element));
+        const out=[...orig.keys()].filter(el=>!cur.has(el));
+        const inn=[...cur].filter(el=>!orig.has(el));
+        const market=new Map((await fplMarket()).map(m=>[m.element,m]));
+        const transfers=out.map((el,i)=>({element_out:el,
+          element_in:inn[i],
+          purchase_price:Math.round((market.get(inn[i]).price||0)*10),
+          selling_price:Math.round((orig.get(el).sellingPrice||0)*10)}));
+        if(transfers.length){
+          await fplAuthedJson(user,'/transfers/',{method:'POST',body:{
+            confirmed:true,entry:user.fpl_team_id,
+            event:summary.nextGameweek,transfers,
+            chip:plan.chip||null}});
+        }
+        await fplAuthedJson(user,'/my-team/'+user.fpl_team_id+'/',{
+          method:'PUT',body:{chip:plan.chip||null,
+            picks:plan.picks.map(x=>({element:x.element,
+              position:x.position,is_captain:!!x.isCaptain,
+              is_vice_captain:!!x.isVice}))}});
+        await dbRun('UPDATE users SET fpl_plan=NULL WHERE id=?',[user.id]);
+        return send(res,200,{ok:true,hit:plan.hit,
+          transfers:transfers.length,
+          message:'اتنفذت خطتك على حسابك الرسمي، خصم '+plan.hit+' نقطة'});
+      }catch(e){
+        return send(res,e.status===401||e.status===403?502:502,
+          {error:'مش قادر أنفذ الخطة على الحساب الرسمي دلوقتي، راجع حسابك هناك قبل ما تحاول تاني عشان ما تتكررش'});
       }
     }
     if(p==='/me/fpl/find'&&req.method==='POST'){
@@ -3419,8 +3667,12 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/me/fpl'&&req.method==='GET'){
       const user=await authUser(req);
       if(!user)return send(res,401,{error:'unauthorized'});
-      if(!user.fpl_team_id)return send(res,200,{ok:true,fpl:null});
-      try{return send(res,200,{ok:true,fpl:await fplSummary(user.fpl_team_id)});}
+      if(!user.fpl_team_id)return send(res,200,{ok:true,fpl:null,
+        loginConfigured:!!fplSessionKey()});
+      try{const fpl=await fplSummary(user.fpl_team_id);
+        fpl.verified=!!user.fpl_verified;
+        fpl.loginConfigured=!!fplSessionKey();
+        return send(res,200,{ok:true,fpl});}
       catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
     }
     if(p==='/me/fpl/league'&&req.method==='GET'){
@@ -3439,7 +3691,8 @@ const server=http.createServer(async(req,res)=>{
     if(p==='/me/fpl/unlink'&&req.method==='POST'){
       const user=await authUser(req);
       if(!user)return send(res,401,{error:'unauthorized'});
-      await dbRun('UPDATE users SET fpl_team_id=NULL WHERE id=?',[user.id]);
+      await dbRun(`UPDATE users SET fpl_team_id=NULL,fpl_verified=0,
+        fpl_session_enc=NULL,fpl_plan=NULL WHERE id=?`,[user.id]);
       return send(res,200,{ok:true});
     }
     if(p==='/me/fpl/plan'&&req.method==='GET'){
