@@ -1583,6 +1583,25 @@ function fetchFpl(){
   fplData=null;
   apiFetch('/me/fpl').then(d=>{fplData=(d&&d.fpl)||null;render();}).catch(()=>{});
 }
+let fplLeague=null; /* {kind,id,page,rows,...} official standings view */
+function fplLeagueHtml(){
+  const L=fplLeague;if(!L)return '';
+  if(L.loading)return '<p class="note mt">بجيب ترتيب الدوري من الفانتازي الرسمي…</p>';
+  const rows=(L.rows||[]).map(r=>`<div class="note" ${r.isMe?'style="font-weight:bold"':''}>${r.rank}. ${esc(r.teamName)} (${esc(r.manager)}) — جولة ${r.gwPoints!=null?r.gwPoints:'—'} · مجموع ${r.total!=null?r.total:'—'}${r.played!=null?' · لعب '+r.played+' كسب '+r.won+' اتعادل '+r.drawn+' خسر '+r.lost:''}${r.isMe?' ← انت':''}</div>`).join('');
+  return `<div class="accountBox mt" style="display:block"><b>${L.kind==='h2h'?'⚔️':'🏆'} ${esc(L.name)} — ترتيب الفانتازي الرسمي</b>
+    <p class="note">ترتيبك ${L.myRank!=null?L.myRank:'—'}${L.rankCount?' من '+L.rankCount:''} · صفحة ${L.page} (كل صفحة 50 فريق)</p>
+    ${rows||'<p class="note">مفيش صفوف في الصفحة دي.</p>'}
+    <div class="flex mt">${L.page>1?`<button class="btn ghost small" onclick="openFplLeague('${L.kind}',${L.leagueId},${L.page-1})">الصفحة اللي فاتت</button>`:''}
+    ${L.hasNext?`<button class="btn ghost small" onclick="openFplLeague('${L.kind}',${L.leagueId},${L.page+1})">الصفحة اللي جاية</button>`:''}
+    <button class="btn ghost small" onclick="fplLeague=null;render()">اقفل الترتيب</button></div></div>`;
+}
+window.openFplLeague=async function(kind,id,page){
+  fplLeague={loading:true,kind,leagueId:id,page:page||1};render();
+  try{
+    const d=await apiFetch('/me/fpl/league?kind='+kind+'&id='+id+'&page='+(page||1));
+    fplLeague=d.league;render();
+  }catch(e){fplLeague=null;render();toast((e&&e.message)||'مش قادر أجيب ترتيب الدوري');}
+};
 function fplBoxHtml(){
   fetchFpl();
   if(!fplData)return `<p class="note">اربط فريقك الرسمي برقم الفريق بس، من غير باسورد خالص. هتلاقي الرقم في لينك فريقك على موقع الفانتازي: fantasy.premierleague.com/entry/<b>الرقم</b>/event/... الرقم اللي بعد entry هو رقم فريقك.</p>
@@ -1590,13 +1609,24 @@ function fplBoxHtml(){
     <input id="fplTeamId" type="number" inputmode="numeric" placeholder="مثال: 1234567" dir="ltr">
     <button class="btn gold small mt" onclick="linkFpl()">اربط فريقي الرسمي ⚽</button>`;
   const f=fplData;
+  const chipName=n=>({wildcard:'وايلد كارد',freehit:'فري هيت',bboost:'بينش بوست','3xc':'تريبل كابتن'})[n]||n;
+  const chipsLeft=(f.chipWindows||[]).filter(c=>!c.used&&
+    (!f.gameweek||c.stopEvent>=f.gameweek));
+  const leagues=(f.leagues||[]).map(l=>`<button class="btn ghost small" style="display:block;width:100%;text-align:right;margin-top:6px" onclick="openFplLeague('${l.kind}',${l.id})">${l.kind==='h2h'?'⚔️':'🏆'} ${esc(l.name)} — ترتيبك ${l.rank!=null?l.rank:'—'}${l.rankCount?' من '+l.rankCount:''}${l.points!=null?' · نقطك '+l.points:''}</button>`).join('');
+  const rounds=(f.rounds||[]).slice().reverse().map(r=>`<div class="note">جولة ${r.event}: <b>${r.points}</b> نقطة · المجموع ${r.totalPoints} · ترتيبك العالمي ${r.overallRank||'—'}${r.transfers?' · ترانسفير '+r.transfers+(r.transfersCost?' (خصم '+r.transfersCost+')':''):''}</div>`).join('');
   return `<p class="note">مربوط بفريق <b>${esc(f.teamName)}</b> (${esc(f.manager)}) ·
     نقط الجولة ${f.gameweek} الرسمية: <b>${f.gwPoints!=null?f.gwPoints:'—'}</b> ·
     المجموع الرسمي: <b>${f.totalPoints!=null?f.totalPoints:'—'}</b>${f.overallRank?' · ترتيبك العالمي '+f.overallRank:''}<br>
-    دي نقط الفانتازي الرسمي لوحدها، مش بتتخلط بنقط Mr. Fantasy ولا ترتيبه.</p>
+    ${f.teamValue!=null?'قيمة فريقك '+f.teamValue+' · البنك '+(f.bank!=null?f.bank:'—')+' · ':''}${f.totalTransfers!=null?'ترانسفيراتك '+f.totalTransfers+' · ':''}
+    الخواص اللي لسه معاك: ${chipsLeft.length?chipsLeft.map(c=>chipName(c.name)+' (لحد جولة '+c.stopEvent+')').join('، '):'مفيش'}<br>
+    دي كلها بيانات الفانتازي الرسمي لوحدها، مش بتتخلط بنقط Mr. Fantasy ولا دورياته ولا ترتيبه.</p>
     <div class="flex mt"><button class="btn gold small" onclick="importFplSquad()">استورد تشكيلتي لقسم الإنجليزي ⬇️</button>
-    <button class="btn ghost small" onclick="fplData=undefined;fetchFpl();render()">حدّث النقط</button>
-    <button class="btn danger small" onclick="unlinkFpl()">فك الربط</button></div>`;
+    <button class="btn ghost small" onclick="fplData=undefined;fplLeague=null;fetchFpl();render()">حدّث</button>
+    <button class="btn danger small" onclick="unlinkFpl()">فك الربط</button></div>
+    <p class="note mt"><b>دورياتك في الفانتازي الرسمي (${(f.leagues||[]).length})</b> — دوس على أي دوري تشوف ترتيبه:</p>
+    ${leagues||'<p class="note">مفيش دوريات ظاهرة في حسابك الرسمي.</p>'}
+    ${fplLeagueHtml()}
+    <details class="mt"><summary>نقطك جولة جولة في الفانتازي الرسمي</summary>${rounds}</details>`;
 }
 window.linkFpl=async function(){
   const id=parseInt((($('#fplTeamId')||{}).value||''),10);
