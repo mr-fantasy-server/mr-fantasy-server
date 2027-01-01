@@ -706,14 +706,77 @@ async function fplSummary(teamId){
   }
   const cur=(history.current||[]).find(h=>h.event===gw)||{};
   const next=(boot.events||[]).find(e=>e.is_next)||null;
+  /* Full official picture (owner: «يجيب كل حاجه والترتيب العالمي
+     كله والدوريات الي فيه»): every classic/H2H league he is in with
+     his rank/points/field size, GW-by-GW history, team value/bank,
+     transfers + hits, chips used and still available. All from the
+     public API by Team ID only; nothing merged into Mr. Fantasy. */
+  const lg=entry.leagues||{};
+  const mapLeague=(l,kind)=>({id:l.id,name:l.name||'',kind,
+    leagueType:l.league_type||'',rank:l.entry_rank!=null?l.entry_rank:null,
+    lastRank:l.entry_last_rank!=null?l.entry_last_rank:null,
+    rankCount:l.rank_count!=null?l.rank_count:null,
+    percentile:l.entry_percentile_rank!=null?l.entry_percentile_rank:null,
+    startEvent:l.start_event||null,
+    points:l.entry_points!=null?l.entry_points:
+      ((l.active_phases&&l.active_phases[0])?l.active_phases[0].total:null)});
+  const leagues=[...(lg.classic||[]).map(l=>mapLeague(l,'classic')),
+    ...(lg.h2h||[]).map(l=>mapLeague(l,'h2h'))];
+  const rounds=(history.current||[]).map(h=>({event:h.event,
+    points:h.points,totalPoints:h.total_points,rank:h.rank,
+    overallRank:h.overall_rank,bank:h.bank!=null?h.bank/10:null,
+    value:h.value!=null?h.value/10:null,transfers:h.event_transfers,
+    transfersCost:h.event_transfers_cost,benchPoints:h.points_on_bench}));
+  const usedChips=(history.chips||[]).map(c=>({name:c.name,event:c.event}));
+  const chipWindows=(boot.chips||[]).map(c=>({name:c.name,
+    startEvent:c.start_event,stopEvent:c.stop_event,
+    used:usedChips.some(u=>u.name===c.name&&
+      u.event>=c.start_event&&u.event<=c.stop_event)}));
   return {teamId:+teamId,teamName:entry.name||'',
     manager:((entry.player_first_name||'')+' '+(entry.player_last_name||'')).trim(),
     gameweek:gw,gwPoints:cur.points!=null?cur.points:null,
     totalPoints:entry.summary_overall_points!=null?entry.summary_overall_points:
       (cur.total_points!=null?cur.total_points:null),
     overallRank:entry.summary_overall_rank||null,
+    gwRank:entry.summary_event_rank||null,
+    teamValue:cur.value!=null?cur.value/10:
+      (entry.last_deadline_value!=null?entry.last_deadline_value/10:null),
+    bank:cur.bank!=null?cur.bank/10:
+      (entry.last_deadline_bank!=null?entry.last_deadline_bank/10:null),
+    totalTransfers:entry.last_deadline_total_transfers!=null?
+      entry.last_deadline_total_transfers:null,
+    leagues,rounds,usedChips,chipWindows,
+    pastSeasons:(history.past||[]).map(p=>({season:p.season_name,
+      totalPoints:p.total_points,rank:p.rank})),
     nextDeadline:next?next.deadline_time:null,
     nextGameweek:next?next.id:null,picks};
+}
+async function fplLeagueStandings(teamId,kind,leagueId,page){
+  /* Only leagues the linked team actually belongs to (checked against
+     its own entry), one public standings page at a time (50 rows).
+     Huge public leagues are paged, never dumped whole. */
+  const entry=await fplJson('/entry/'+teamId+'/');
+  const mine=[...((entry.leagues||{}).classic||[]).map(l=>({...l,kind:'classic'})),
+    ...((entry.leagues||{}).h2h||[]).map(l=>({...l,kind:'h2h'}))];
+  const lg=mine.find(l=>+l.id===+leagueId&&l.kind===kind);
+  if(!lg)throw Object.assign(new Error('league not yours'),{status:404});
+  const pg=Math.min(200,Math.max(1,parseInt(page,10)||1));
+  const d=await fplJson('/leagues-'+kind+'/'+leagueId+
+    '/standings/?page_standings='+pg);
+  const st=d.standings||{};
+  return {leagueId:+leagueId,kind,name:(d.league||{}).name||lg.name||'',
+    myRank:lg.entry_rank!=null?lg.entry_rank:null,
+    rankCount:lg.rank_count!=null?lg.rank_count:null,
+    page:st.page||pg,hasNext:!!st.has_next,
+    rows:(st.results||[]).map(r=>({rank:r.rank,lastRank:r.last_rank,
+      entry:r.entry,teamName:r.entry_name||'',manager:r.player_name||'',
+      gwPoints:r.event_total!=null?r.event_total:null,
+      total:r.total!=null?r.total:null,
+      played:r.matches_played!=null?r.matches_played:null,
+      won:r.matches_won!=null?r.matches_won:null,
+      drawn:r.matches_drawn!=null?r.matches_drawn:null,
+      lost:r.matches_lost!=null?r.matches_lost:null,
+      isMe:+r.entry===+teamId}))};
 }
 /* ---- Google sign-in (OAuth 2.0 authorization code) ----
    Needs GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in Vercel env vars
@@ -3152,6 +3215,19 @@ const server=http.createServer(async(req,res)=>{
       if(!user.fpl_team_id)return send(res,200,{ok:true,fpl:null});
       try{return send(res,200,{ok:true,fpl:await fplSummary(user.fpl_team_id)});}
       catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
+    }
+    if(p==='/me/fpl/league'&&req.method==='GET'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      if(!user.fpl_team_id)return send(res,400,{error:'اربط فريقك الرسمي الأول'});
+      const kind=url.searchParams.get('kind')==='h2h'?'h2h':'classic';
+      const leagueId=parseInt(url.searchParams.get('id'),10);
+      if(!leagueId)return send(res,400,{error:'اختار دوري'});
+      try{return send(res,200,{ok:true,league:await fplLeagueStandings(
+        user.fpl_team_id,kind,leagueId,url.searchParams.get('page'))});}
+      catch(e){return send(res,e.status||502,{error:e.status===404?
+        'الدوري ده مش من دوريات فريقك الرسمي':
+        'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
     }
     if(p==='/me/fpl/unlink'&&req.method==='POST'){
       const user=await authUser(req);
