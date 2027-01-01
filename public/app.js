@@ -1602,9 +1602,44 @@ window.openFplLeague=async function(kind,id,page){
     fplLeague=d.league;render();
   }catch(e){fplLeague=null;render();toast((e&&e.message)||'مش قادر أجيب ترتيب الدوري');}
 };
+let fplFind=null; /* {loading} | {matches:[...]} easy-link results */
+function fplFindHtml(){
+  if(!fplFind)return '';
+  if(fplFind.loading)return '<p class="note mt">بدور على فريقك في الترتيب العالمي الرسمي…</p>';
+  if(!fplFind.matches||!fplFind.matches.length)
+    return '<p class="note mt">مش لاقي فريق بالاسم ده حوالين ترتيبك 😕 راجع اسم الفريق زي ما هو مكتوب في الفانتازي والترتيب العالمي، وحاول تاني.</p>';
+  return '<p class="note mt"><b>لقيت '+(fplFind.matches.length===1?'فريقك':'الفرق دي')+' — اتأكد إنه فريقك قبل الربط:</b></p>'+
+    fplFind.matches.map(m=>`<div class="accountBox mt" style="display:block">
+      <b>${esc(m.teamName)}</b> (${esc(m.manager)})<br>
+      <span class="note">المجموع الرسمي ${m.total!=null?m.total:'—'} · نقط الجولة ${m.gwPoints!=null?m.gwPoints:'—'} · الترتيب العالمي ${m.rank!=null?m.rank:'—'}</span><br>
+      <button class="btn gold small mt" onclick="linkFpl(${m.entry})">ده فريقي، اربطه ✅</button></div>`).join('');
+}
+window.findFplTeam=async function(){
+  const teamName=((($('#fplTeamName')||{}).value)||'').trim();
+  const overallRank=parseInt(String((($('#fplOverallRank')||{}).value)||'').replace(/[^\d]/g,''),10);
+  if(teamName.length<2){toast('اكتب اسم فريقك زي ما هو في الفانتازي');return;}
+  if(!overallRank){toast('اكتب ترتيبك العالمي الحالي');return;}
+  fplFind={loading:true};render();
+  try{
+    const d=await apiFetch('/me/fpl/find',{method:'POST',body:{teamName,overallRank}});
+    fplFind={matches:d.matches||[]};render();
+    if(!fplFind.matches.length)toast('مش لاقي الفريق، راجع الاسم والترتيب');
+  }catch(e){fplFind=null;render();toast((e&&e.message)||'مش قادر أدور دلوقتي');}
+};
 function fplBoxHtml(){
   fetchFpl();
-  if(!fplData)return `<p class="note">اربط فريقك الرسمي برقم الفريق بس، من غير باسورد خالص. هتلاقي الرقم في لينك فريقك على موقع الفانتازي: fantasy.premierleague.com/entry/<b>الرقم</b>/event/... الرقم اللي بعد entry هو رقم فريقك.</p>
+  if(!fplData)return `<p class="note">اربط فريقك الرسمي من غير باسورد خالص، بطريقتين:</p>
+    <p class="note mt"><b>الطريقة السهلة — مش عارف رقم فريقك؟</b><br>
+    اكتب اسم فريقك زي ما هو مكتوب في الفانتازي وترتيبك العالمي الحالي
+    (هتلاقيه في صفحة نقطك)، وهنلاقي فريقك وانت تأكد قبل الربط.</p>
+    <label>اسم فريقك في الفانتازي</label>
+    <input id="fplTeamName" type="text" placeholder="مثال: ليفربول زعيم انجلترا">
+    <label>ترتيبك العالمي الحالي</label>
+    <input id="fplOverallRank" type="number" inputmode="numeric" placeholder="مثال: 475451" dir="ltr">
+    <button class="btn gold small mt" onclick="findFplTeam()">دور على فريقي 🔎</button>
+    ${fplFindHtml()}
+    <p class="note mt"><b>عندي رقم فريقي:</b> هتلاقيه في لينك فريقك على موقع الفانتازي:
+    fantasy.premierleague.com/entry/<b>الرقم</b>/event/... الرقم اللي بعد entry هو رقم فريقك.</p>
     <label>رقم فريقك في الفانتازي (Team ID)</label>
     <input id="fplTeamId" type="number" inputmode="numeric" placeholder="مثال: 1234567" dir="ltr">
     <button class="btn gold small mt" onclick="linkFpl()">اربط فريقي الرسمي ⚽</button>`;
@@ -1629,12 +1664,12 @@ function fplBoxHtml(){
     ${fplLeagueHtml()}
     <details class="mt"><summary>نقطك جولة جولة في الفانتازي الرسمي</summary>${rounds}</details>`;
 }
-window.linkFpl=async function(){
-  const id=parseInt((($('#fplTeamId')||{}).value||''),10);
+window.linkFpl=async function(givenId){
+  const id=givenId||parseInt((($('#fplTeamId')||{}).value||''),10);
   if(!id){toast('اكتب رقم فريقك في الفانتازي الأول');return;}
   try{
     const d=await apiFetch('/me/fpl/link',{method:'POST',body:{teamId:id}});
-    fplData=d.fpl;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
+    fplData=d.fpl;fplFind=null;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
     toast('اتربط فريقك الرسمي ⚽ '+((d.fpl&&d.fpl.teamName)||''));
   }catch(e){toast((e&&e.message)||'مش قادر أربط الفريق');}
 };
