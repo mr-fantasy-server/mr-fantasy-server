@@ -1497,7 +1497,7 @@ function navHtml(){
   const c=comp(),s=c?getState(c):null;
   const building=!!c&&!isComplete(c,s);
   const gate=c&&!building?pointsGate(c,s):null;
-  const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],['challenges','🏆',t().challenges],['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
+  const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],...(compId==='epl'?[['challenges','🏆',t().challenges]]:[]),['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
   return '<nav>'+items.map(([k,ic,nm])=>{const locked=building&&(k==='points'||k==='team');
     return `<button class="${tab===k?'on':''}${locked?' locked':''}" onclick="go('${k}')"><span class="ni">${locked?'🔒':ic}</span>${nm}</button>`;}).join('')+'</nav>';
 }
@@ -1511,6 +1511,7 @@ window.go=function(k){
     if(c){fetchMyRounds(c.id,false);
       if(isCafcc(c))refreshCafccLive(false);else refreshLeagueScoring(c.id,false);}
   }
+  if(k==='challenges'&&compId!=='epl'){tab='points';render();window.scrollTo(0,0);return;}
   if(k==='challenges'){challengeViewDate=null;refreshChallengeStats(true);refreshChallengeLeague(true);}
   tab=k;render();window.scrollTo(0,0);
 };
@@ -1610,6 +1611,7 @@ function render(){
   if(!compId||!comp()){renderPicker();return;}
   const c=comp(),s=getState(c);
   if(!isComplete(c,s)&&(tab==='points'||tab==='team'))tab='transfers';
+  if(tab==='challenges'&&c.id!=='epl')tab='points'; /* owner 2027-01-01: challenges tab in Premier League section only */
   let body='';
   if(tab==='points'){
     const building=!isComplete(c,s);
