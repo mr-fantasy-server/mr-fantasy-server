@@ -1560,6 +1560,7 @@ function settingsHtml(inPicker){
   <select onchange="setLang(this.value)">
     ${[['ar','العربية'],['en','English'],['de','Deutsch'],['es','Español'],['fr','Français']].map(([v,n])=>`<option value="${v}" ${settings.lang===v?'selected':''}>${n}</option>`).join('')}
   </select>
+  <div class="flex mt"><button class="btn ghost" onclick="showOnboarding(true)">🎓 ${settings.lang==='ar'?'شوف شرح البداية تاني':'Replay the quick tour'}</button></div>
   <label>${t().theme}</label>
   <div class="flex"><button class="btn ${settings.theme==='sunny'?'gold':'ghost'}" onclick="setTheme('sunny')">☀️ ${t().sunny}</button>
   <button class="btn ${settings.theme==='dark'?'gold':'ghost'}" onclick="setTheme('dark')">🌙 ${t().dark}</button></div>
@@ -1643,6 +1644,7 @@ function render(){
       ${frozenNote}
       ${building?`<div class="panel"><h3>👕 حط لاعيبتك بنفسك (${s.squad.length}/15)</h3><p class="note">مفيش ملء تلقائي. دوس على أي خانة + واختار اللاعب اللي يعجبك في كل مركز، وبعد ما تكمل 15 لاعب رتّب الأساسيين والدكة والكابتن من «فريقي».</p></div>`:''}
       ${isCafcc(c)?cafccBannerHtml(c,s):''}
+      <div class="flex" style="margin:10px 0"><button class="btn gold" onclick="shareSquadImage()">📸 ${settings.lang==='ar'?'شارك تشكيلتي ونقطي كصورة':'Share my squad & points as image'}</button></div>
       ${pitchHtml(c,vs,'points')}`;
     }
   }else if(tab==='team'){
@@ -1654,7 +1656,7 @@ function render(){
       ${!capP||!viceP?'<p class="note">⚠️ اختار الكابتن ونائب الكابتن بنفسك بالضغط على لاعب أساسي.</p>':''}`
       :`<p class="note">حط لاعيبتك بنفسك (${s.squad.length}/15) — دوس على خانة + واختار.</p>`}
       </div>
-      ${alertsBannerHtml(c)}${pitchHtml(c,s,'team')}`;
+      ${alertsBannerHtml(c)}<div class="flex" style="margin:10px 0"><button class="btn gold" onclick="shareSquadImage()">📸 ${settings.lang==='ar'?'شارك تشكيلتي كصورة':'Share my squad as image'}</button></div>${pitchHtml(c,s,'team')}`;
   }else if(tab==='transfers'){
     ensureTransferWork(c,s);
     const cost=transferCost(c,s);
@@ -1680,6 +1682,7 @@ function render(){
   }
   $('#app').innerHTML=headerHtml()+'<main>'+body+'</main>'+navHtml();
   if(tab==='team')attachDrag(c,s);
+  maybeShowOnboarding();
 }
 /* ---------- player tap / profile ---------- */
 window.playerTap=function(id,mode){
@@ -2765,12 +2768,12 @@ window.challengeTap=function(compId,id){
    Works in every league (cafcc classic + H2H, every other section's
    server standings, local leagues when the member is a server user)
    and in the challenges standings (his 6 picks). Read-only sheet. */
-function personRowHtml(cid,m,i,extraCells){
+function personRowHtml(cid,m,i,extraCells,badge){
   const key=m.key||('seed:'+m.name);
   const me=(currentProfile.claimedParticipant&&m.name===currentProfile.claimedParticipant)||
     (currentProfile.name&&m.name===currentProfile.name);
   return `<tr class="personRow" data-key="${esc(key)}" onclick="viewParticipant('${cid}',this.dataset.key)" title="دوس تشوف تشكيلته ونقطه">
-    <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(renameMohamedRmName(m.name),m.avatar)}${esc(renameMohamedRmName(m.name))}${me?' ⭐':''}<span class="viewHint">👁️</span></span></td>
+    <td>${i+1}</td><td class="tn"><span class="personCell">${avatarHtml(renameMohamedRmName(m.name),m.avatar)}${esc(renameMohamedRmName(m.name))}${me?' ⭐':''}${badge?'<span class="mfBadge">👑 أفضل مدرب في الجولة</span>':''}<span class="viewHint">👁️</span></span></td>
     ${extraCells!=null?extraCells:`<td><b>${m.pts}</b></td>`}</tr>`;
 }
 window.viewParticipant=async function(cid,key,roundIdx){
@@ -2898,7 +2901,7 @@ function summaryBoxesHtml(cid,hi,ov,avg,ar){
   };
   return `<div class="mfBoxes">
     ${box(ar?'📊 الأفريدج':'📊 Average',null,avg??0)}
-    ${box(ar?'👑 الأعلى في الجولة':'👑 Highest this round',hi,hi?hi.pts:'—')}
+    ${box(ar?'👑 أفضل مدرب في الجولة':'👑 Manager of the round',hi,hi?hi.pts:'—')}
     ${box(ar?'🏆 الأعلى عمومًا':'🏆 Highest overall',ov,ov?ov.pts:'—')}
   </div>`;
 }
@@ -2924,7 +2927,8 @@ function leaguesHtml(c,s){
       <p class="note">${ar?'ترتيبك':'Your rank'}: ${g.me?g.me.rank+' / '+g.participants:'—'}</p>
       ${people.length?`<table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th><th>${ar?'العموم':'Overall'}</th></tr>
       ${people.map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
-        `<td><b>${m.pts}</b></td><td>${m.overallPts??0}</td>`)).join('')}</table>`
+        `<td><b>${m.pts}</b></td><td>${m.overallPts??0}</td>`,
+        !!(hi&&hi.pts>0&&((hi.key&&m.key===hi.key)||m.name===hi.name)))).join('')}</table>`
       :`<p class="note">${ar?'لسه محدش عمل فريق كامل في القسم ده. اعمل فريقك وهتظهر هنا على طول.':'No complete teams here yet.'}</p>`}
       </div>`;
   }else if(people.length){
@@ -2936,7 +2940,7 @@ function leaguesHtml(c,s){
       <p class="note">🌐 ${srv&&srv.phase&&srv.phase!=='live'&&!isCafcc(c)?(ar?'الجولة خلصت، والنقاط هتفتح مع بداية الجولة الجاية':'Round finished — points open when the next round starts'):(ar?'النقط حية وبتتحدث على طول · دوس على أي مشارك تشوف تشكيلته ونقطه':'Live points · tap any participant to see his squad and points')}</p>
       ${cafStats}
       <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
-      ${[...people].sort((a,b)=>b.pts-a.pts).map((m,i)=>personRowHtml(c.id,m,i)).join('')}</table></div>`;
+      ${[...people].sort((a,b)=>b.pts-a.pts).map((m,i)=>personRowHtml(c.id,m,i,null,!!(hi&&hi.pts>0&&((hi.key&&m.key===hi.key)||m.name===hi.name)))).join('')}</table></div>`;
   }else if(!isCafcc(c)){
     classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'}</h3>
       <p class="note">${ar?'جارٍ تحميل الترتيب العالمي من السيرفر…':'Loading the global ranking…'}</p></div>`;
@@ -3166,7 +3170,22 @@ function inject41Styles(){
   .codeChip{display:inline-block;background:rgba(242,201,76,.14);
     border:1px dashed rgba(242,201,76,.6);color:var(--gold);
     border-radius:10px;padding:3px 10px;font-weight:900;
-    letter-spacing:1px}`;
+    letter-spacing:1px}
+  .mfBadge{display:inline-block;background:linear-gradient(150deg,#f2c94c,#c9961a);
+    color:#1a1200;border-radius:999px;padding:1px 8px;font-size:11px;
+    font-weight:900;margin-inline-start:6px;vertical-align:middle}
+  .mfOnboard{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:90;
+    display:flex;align-items:center;justify-content:center;padding:18px}
+  .mfOnboardCard{background:linear-gradient(160deg,#101010,#1c1c1c);
+    border:1px solid rgba(242,201,76,.45);border-radius:24px;max-width:420px;
+    width:100%;padding:26px 22px;text-align:center;color:#f5f5f5;
+    box-shadow:0 24px 60px rgba(0,0,0,.6)}
+  .mfOnboardCard .ic{font-size:52px;line-height:1}
+  .mfOnboardCard h3{color:var(--gold);margin:12px 0 8px;font-size:20px}
+  .mfOnboardCard p{color:#d8d8d8;font-size:15px;line-height:1.7;margin:0 0 18px}
+  .mfDots{display:flex;gap:6px;justify-content:center;margin-bottom:16px}
+  .mfDots span{width:8px;height:8px;border-radius:50%;background:#444}
+  .mfDots span.on{background:var(--gold);width:22px;border-radius:99px}`;
   document.head.appendChild(st);
 }
 async function refreshInsights(force,cid){
@@ -3185,19 +3204,44 @@ async function refreshInsights(force,cid){
         .includes(tab))backgroundRender();
   }catch(e){}
 }
+const deadlineAlertTimers={};
+async function showWebDeadlineAlert(title,body,tag){
+  try{
+    if(typeof Notification==='undefined'||Notification.permission!=='granted')return false;
+    if('serviceWorker' in navigator){
+      const reg=await navigator.serviceWorker.ready;
+      await reg.showNotification(title,{body,icon:'/icon.jpg',tag});
+      return true;
+    }
+    new Notification(title,{body,icon:'/icon.jpg',tag});return true;
+  }catch(e){return false;}
+}
 function scheduleDeadlineAlert(cid,ins){
   try{
     if(!ins||!ins.deadline)return;
-    const at=+ins.deadline-2*3600e3;
-    if(at<=Date.now())return;
+    const dl=+ins.deadline,at=dl-2*3600e3,now=Date.now();
+    if(dl<=now)return;
     const key='mf-deadline-alert-'+cid+'-'+ins.deadline;
     if(localStorage.getItem(key))return;
     const c=DATA.competitions.find(x=>x.id===cid);
     const title='⏰ ديدلاين '+(c?challengeCompName(c):cid);
     const body='فاضل ساعتين على الديدلاين — رتّب تشكيلتك والكابتن.';
     if(window.Android&&Android.scheduleDeadlineNotification){
-      Android.scheduleDeadlineNotification(at,title,body);
-      localStorage.setItem(key,'1');
+      if(at>now){Android.scheduleDeadlineNotification(at,title,body);
+        localStorage.setItem(key,'1');}
+      return;
+    }
+    /* Web/PWA has no free server push: fire from the open/installed
+       app. Inside the 2h window notify now; before it, arm a timer
+       for this session. Honest limit, never claimed as push. */
+    if(at<=now){
+      showWebDeadlineAlert(title,body,'deadline-'+cid)
+        .then(ok=>{if(ok)localStorage.setItem(key,'1');});
+    }else if(!deadlineAlertTimers[key]&&at-now<12*3600e3){
+      deadlineAlertTimers[key]=setTimeout(()=>{
+        showWebDeadlineAlert(title,body,'deadline-'+cid)
+          .then(ok=>{if(ok)localStorage.setItem(key,'1');});
+      },at-now);
     }
   }catch(e){}
 }
@@ -3213,8 +3257,9 @@ window.enableAlerts=async function(){
     return;
   }
   const perm=await Notification.requestPermission();
+  if(perm==='granted'){refreshInsights(true);}
   toast(perm==='granted'
-    ?(ar?'🔔 التنبيهات شغالة':'🔔 Alerts on')
+    ?(ar?'🔔 التنبيهات شغالة — هنبهك قبل الديدلاين بساعتين طول ما التطبيق مفتوح أو مثبّت على شاشتك':'🔔 Alerts on — 2h before the deadline while the app is open/installed')
     :(ar?'لازم تسمح بالإشعارات من المتصفح':'Allow notifications'));
 };
 function alertsBannerHtml(c){
@@ -3229,7 +3274,8 @@ function alertsBannerHtml(c){
        hour:'2-digit',minute:'2-digit'});
     h+=`<div class="mfAlert">⏰ <b>${ar?'الديدلاين':'Deadline'}:</b>
       ${esc(when)} — ${ar?'رتّب تشكيلتك والكابتن قبل ما يقفل'
-      :'set your lineup and captain before it locks'}</div>`;
+      :'set your lineup and captain before it locks'}
+      <div class="mt"><button class="btn gold small" onclick="enableAlerts()">🔔 ${ar?'فعّل تنبيه قبل الديدلاين بساعتين':'Enable 2h deadline alert'}</button></div></div>`;
   }
   if(ins.alerts&&ins.alerts.length){
     h+=`<div class="mfAlert">🚑 <b>${ar?'تنبيه لاعبين في فريقك'
@@ -3292,9 +3338,11 @@ function privateLeaguesHtml(c){
       <span class="codeChip">${esc(lg.code)}</span>
       ${lg.owner?(ar?' · انت صاحب الدوري':' · you own it'):''}</p>
     <table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th></tr>
-    ${lg.standings.map((m,i)=>personRowHtml(c.id,m,i)).join('')}
+    ${lg.standings.map((m,i)=>personRowHtml(c.id,m,i,null,m.pts>0&&m.pts===Math.max(...lg.standings.map(x=>x.pts||0)))).join('')}
     </table>
-    <div class="flex mt"><button class="btn ghost small"
+    <div class="flex mt"><button class="btn gold small"
+      onclick="shareInvite('${esc(lg.code)}','${esc(lg.name)}')">📩 ${ar?'ادعي صحابك':'Invite friends'}</button>
+      <button class="btn ghost small"
       onclick="leavePrivateLeague(${lg.id})">${ar?'اخرج من الدوري'
       :'Leave league'}</button></div></div>`).join('');
   return `<div class="mfHero"><h3>🔐 ${ar?'دورياتي الخاصة':'My private leagues'}</h3>
@@ -3307,6 +3355,8 @@ function privateLeaguesHtml(c){
         ?'🔑 ادخل بكود':'🔑 Join with code'}</button>
       <button class="btn ghost" onclick="enableAlerts()">🔔 ${
         ar?'فعّل التنبيهات':'Enable alerts'}</button>
+      <button class="btn ghost" onclick="shareInvite('','')">📩 ${
+        ar?'ادعي صحابك للتطبيق':'Invite friends to the app'}</button>
     </div></div>${blocks}`;
 }
 window.privateLeagueForm=function(){
@@ -3418,6 +3468,142 @@ window.renderCompare=function(idA,idB){
     </table>
     <p class="note">${ar?'الأرقام من بيانات القسم والملكية من تشكيلات المشتركين الحقيقية'
     :'Stats from section data; ownership from real squads'}</p>`;
+};
+
+
+/* ---------- pre-launch features (owner 2027-01-01) ---------- */
+const MF_DOWNLOAD_URL='https://mr-fantasy-server.vercel.app/download.html';
+let onboardStep=0;
+function onboardKey(){return userPrefix()+'mf-onboarded-v1';}
+function isVeteranUser(){
+  try{
+    if(currentProfile&&currentProfile.claimedParticipant)return true;
+    return DATA.competitions.some(c=>{const s=loadState(c.id);
+      return s&&isComplete(c,s);});
+  }catch(e){return false;}
+}
+function maybeShowOnboarding(){
+  try{
+    if(!currentUser||localStorage.getItem(onboardKey()))return;
+    if(isVeteranUser()){localStorage.setItem(onboardKey(),'1');return;}
+    showOnboarding(false);
+  }catch(e){}
+}
+window.showOnboarding=function(replay){
+  onboardStep=0;renderOnboardStep(replay);
+};
+function renderOnboardStep(replay){
+  const ar=settings.lang==='ar';
+  const steps=ar?[
+    ['👑','أهلًا بيك في Mr. Fantasy','فانتازي كرة قدم بسبع بطولات: الإنجليزي والإسباني والإيطالي والألماني والفرنسي ودوري أبطال أفريقيا والكونفدرالية. كل قسم بفريقه ونقطه لوحده.'],
+    ['👕','اعمل فريقك','اختار القسم اللي تحبه وحط 15 لاعب بنفسك في حدود 100 مليون: 11 أساسي و4 دكة. مفيش ملء تلقائي، الفريق فريقك.'],
+    ['©','الكابتن بيفرق','اختار كابتن ونائب كابتن من الأساسيين، نقط الكابتن بتتضرب في اتنين. ورتّب تشكيلتك قبل الديدلاين، وبعده أي تعديل بيبقى للجولة الجاية.'],
+    ['🏆','تحديات ودوريات مع صحابك','في قسم الإنجليزي فيه تحدي جديد كل جولة من 6 لاعبين، اللي يعمله صح نقط لاعبه بتتضرب في اتنين. واعمل دوري خاص بكود دعوة واتنافس مع صحابك على النقط.'],
+  ]:[
+    ['👑','Welcome to Mr. Fantasy','Fantasy football across seven competitions. Each section has its own squad and points.'],
+    ['👕','Build your squad','Pick a section and choose 15 players yourself within 100M: 11 starters, 4 bench.'],
+    ['©','The captain matters','Your captain scores double. Set your lineup before the deadline; later edits count for the next round.'],
+    ['🏆','Challenges & friend leagues','A new 6-player challenge every round in the Premier League section, plus private invite-code leagues with your friends.'],
+  ];
+  const [ic,title,body]=steps[onboardStep];
+  const last=onboardStep===steps.length-1;
+  let host=document.getElementById('mfOnboard');
+  if(!host){host=document.createElement('div');host.id='mfOnboard';document.body.appendChild(host);}
+  host.innerHTML=`<div class="mfOnboard"><div class="mfOnboardCard">
+    <div class="ic">${ic}</div><h3>${title}</h3><p>${body}</p>
+    <div class="mfDots">${steps.map((_,i)=>`<span class="${i===onboardStep?'on':''}"></span>`).join('')}</div>
+    <div class="flex" style="justify-content:center">
+      <button class="btn gold" onclick="onboardNext(${last?'true':'false'},${replay?'true':'false'})">${last?(ar?'يلا نبدأ 🚀':'Let’s go 🚀'):(ar?'التالي':'Next')}</button>
+      ${last?'':`<button class="btn ghost" onclick="onboardDone()">${ar?'تخطي':'Skip'}</button>`}
+    </div></div></div>`;
+}
+window.onboardNext=function(last,replay){
+  if(last){onboardDone();return;}
+  onboardStep++;renderOnboardStep(replay);
+};
+window.onboardDone=function(){
+  try{localStorage.setItem(onboardKey(),'1');}catch(e){}
+  const host=document.getElementById('mfOnboard');
+  if(host)host.remove();
+};
+window.shareInvite=async function(code,name){
+  const ar=settings.lang==='ar';
+  const msg=ar
+    ?`تعالى العب معايا Mr. Fantasy 🔥 فانتازي كرة قدم فيه الإنجليزي والإسباني والإيطالي والألماني والفرنسي ودوري أبطال أفريقيا والكونفدرالية، وتحدي جديد كل جولة. نزّل التطبيق آيفون أو أندرويد من هنا: ${MF_DOWNLOAD_URL} واعمل فريقك وورينا مين ملك الفانتازي 👑${code?`\nوادخل دوري «${name}» الخاص بينا بكود الدعوة: ${code}`:''}`
+    :`Come play Mr. Fantasy with me 🔥 Download it for iPhone or Android here: ${MF_DOWNLOAD_URL} and build your squad 👑${code?`\nJoin our private league "${name}" with invite code: ${code}`:''}`;
+  try{
+    if(navigator.share){await navigator.share({text:msg});return;}
+    throw new Error('no-share');
+  }catch(e){
+    try{await navigator.clipboard.writeText(msg);
+      toast(ar?'📋 الرسالة اتنسخت، الصقها وابعتها لصحابك':'📋 Copied — paste and send it');
+    }catch(e2){openSheet(`<h3>📩 ${ar?'ادعي صحابك':'Invite friends'}</h3><p class="note" style="white-space:pre-wrap">${esc(msg)}</p>`);}
+  }
+};
+window.shareSquadImage=async function(){
+  const c=comp();if(!c)return;
+  const s=pointsViewState(c,getState(c));
+  const ar=settings.lang==='ar';
+  if(!isComplete(c,s)){toast(ar?'كمّل فريقك الأول وبعدين شاركه':'Finish your squad first');return;}
+  const total=totalPoints(c,s);
+  const W=1080,H=1350,cv=document.createElement('canvas');
+  cv.width=W;cv.height=H;
+  const x=cv.getContext('2d');
+  const grad=x.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#0a0a0a');grad.addColorStop(1,'#1e1e1e');
+  x.fillStyle=grad;x.fillRect(0,0,W,H);
+  x.strokeStyle='rgba(242,201,76,.65)';x.lineWidth=6;
+  x.strokeRect(28,28,W-56,H-56);
+  x.textAlign='center';
+  x.fillStyle='#f2c94c';x.font='900 64px system-ui,sans-serif';
+  x.fillText('👑 Mr. Fantasy',W/2,130);
+  x.fillStyle='#f5f5f5';x.font='800 40px system-ui,sans-serif';
+  x.fillText((currentProfile.name||'')+' · '+challengeCompName(c),W/2,195);
+  x.fillStyle='#f2c94c';x.font='900 92px system-ui,sans-serif';
+  x.fillText(String(total),W/2,310);
+  x.fillStyle='#bbbbbb';x.font='700 34px system-ui,sans-serif';
+  x.fillText(ar?'نقط الجولة':'Round points',W/2,360);
+  const line=(ids,y,label)=>{
+    x.fillStyle='#f2c94c';x.font='800 30px system-ui,sans-serif';
+    x.fillText(label,W/2,y);
+    const names=ids.map(id=>{const p=playerOf(c,id);
+      const cap=id===s.captain?' ©':(id===s.vice?' Ⓥ':'');
+      return (p?p.name:id)+cap+' ('+gwPoints(c,p)+')';});
+    x.fillStyle='#f5f5f5';x.font='700 33px system-ui,sans-serif';
+    /* wrap names two per row to stay readable */
+    let yy=y+48;
+    for(let i=0;i<names.length;i+=2){
+      x.fillText(names.slice(i,i+2).join('   ·   '),W/2,yy);yy+=46;
+    }
+    return yy+16;
+  };
+  let y=440;
+  y=line(s.xi.filter(id=>playerOf(c,id).pos===1),y,ar?'🧤 حراسة':'🧤 GK');
+  y=line(s.xi.filter(id=>playerOf(c,id).pos===2),y,ar?'🛡️ دفاع':'🛡️ DEF');
+  y=line(s.xi.filter(id=>playerOf(c,id).pos===3),y,ar?'🎯 وسط':'🎯 MID');
+  y=line(s.xi.filter(id=>playerOf(c,id).pos===4),y,ar?'⚽ هجوم':'⚽ FWD');
+  x.fillStyle='#999999';x.font='600 27px system-ui,sans-serif';
+  const bench=s.bench.map(id=>{const p=playerOf(c,id);return p?p.name:id;}).join(' · ');
+  x.fillText((ar?'الدكة: ':'Bench: ')+bench,W/2,Math.min(y+10,H-150));
+  x.fillStyle='#f2c94c';x.font='800 30px system-ui,sans-serif';
+  x.fillText('mr-fantasy-server.vercel.app/download.html',W/2,H-72);
+  const blob=await new Promise(r=>cv.toBlob(r,'image/png'));
+  if(!blob){toast(ar?'مش قادر أعمل الصورة دلوقتي':'Could not create the image');return;}
+  const file=new File([blob],'mr-fantasy-squad.png',{type:'image/png'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      await navigator.share({files:[file],
+        text:ar?'تشكيلتي ونقطي في Mr. Fantasy 👑':'My Mr. Fantasy squad & points 👑'});
+      return;
+    }
+    throw new Error('no-file-share');
+  }catch(e){
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);a.download='mr-fantasy-squad.png';
+    document.body.appendChild(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    toast(ar?'📸 الصورة نزلت، ابعتها لصحابك':'📸 Image downloaded — send it to your friends');
+  }
 };
 
 /* ---------- modal ---------- */
