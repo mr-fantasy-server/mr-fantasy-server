@@ -2251,30 +2251,53 @@ async function globalRanking(compId,meUserId){
   const people=await leaguePeople(compId);
   const win=leaguePhase(compId);
   const live=!!(win&&win.phase==='live');
-  const overallOf=new Map();
+  /* Owner correction 2027-01-01: «الأعلى في الجولة» and «الأفريدج»
+     are THIS round only — never the cumulative total and never two
+     rounds merged. «الأعلى عمومًا» stays the cumulative sum.
+     p.pts is points.total, which clients may report cumulatively,
+     so round figures come from league_round_scores for one round:
+     the live round while it runs, otherwise the latest stored
+     (last finished) round. No stored round -> no round figures,
+     never the cumulative dressed up as round points. */
+  const overallOf=new Map(),roundOf=new Map();
+  let latestRound=null;
   for(const r of await dbAll(
-      'SELECT user_id,SUM(points) AS total FROM league_round_scores WHERE comp_id=? GROUP BY user_id',
-      [compId]))
-    overallOf.set(r.user_id,+r.total||0);
+      'SELECT user_id,round,points FROM league_round_scores WHERE comp_id=?',
+      [compId])){
+    overallOf.set(r.user_id,(overallOf.get(r.user_id)||0)+(+r.points||0));
+    if(latestRound==null||+r.round>latestRound)latestRound=+r.round;
+    roundOf.set(r.user_id+':'+r.round,+r.points||0);
+  }
+  const liveHasScores=live&&win.round!=null
+    &&[...roundOf.keys()].some(k=>k.endsWith(':'+win.round));
+  const summaryRound=liveHasScores?+win.round:latestRound;
   const eligible=people.filter(p=>p.squadSize>=15)
-    .map(p=>({...p,overallPts:overallOf.get(+p.key.slice(5))||0}))
-    .sort((a,b)=>b.overallPts-a.overallPts||b.pts-a.pts
+    .map(p=>{
+      const uid=+p.key.slice(5);
+      let roundPts=summaryRound!=null&&roundOf.has(uid+':'+summaryRound)
+        ?roundOf.get(uid+':'+summaryRound):null;
+      if(roundPts==null&&summaryRound!=null&&+p.gw===summaryRound
+          &&p.gwPoints!=null)roundPts=+p.gwPoints||0;
+      return {...p,overallPts:overallOf.get(uid)||0,roundPts};
+    })
+    .sort((a,b)=>b.overallPts-a.overallPts||(b.roundPts||0)-(a.roundPts||0)
       ||String(a.name).localeCompare(String(b.name),'ar'));
   let rank=0,prev=null;
   const ranked=eligible.map((p,i)=>{
     if(prev===null||p.overallPts!==prev){rank=i+1;prev=p.overallPts;}
     return {...p,rank,me:p.key==='user:'+meUserId};
   });
-  const sum=live?roundSummary(ranked,p=>p.pts)
-    :{highest:null,average:0,participants:ranked.length};
+  const sum=roundSummary(ranked,p=>p.roundPts);
   const overallSum=ranked.length&&ranked.some(p=>p.overallPts>0)
     ?roundSummary(ranked,p=>p.overallPts):{highest:null};
   const me=ranked.find(p=>p.me)||null;
   return {comp:compId,phase:win?win.phase:null,round:win?win.round:null,
-    nextStart:win?win.nextStart:null,participants:ranked.length,
+    summaryRound,nextStart:win?win.nextStart:null,
+    participants:ranked.length,
     highest:sum.highest,highestOverall:overallSum.highest,
     average:sum.average,
-    me:me?{rank:me.rank,pts:me.pts,overallPts:me.overallPts,name:me.name}:null,
+    me:me?{rank:me.rank,pts:me.pts,roundPts:me.roundPts,
+      overallPts:me.overallPts,name:me.name}:null,
     people:ranked};
 }
 /* Confederation: highest of the round among the private 18, from
@@ -2282,7 +2305,13 @@ async function globalRanking(compId,meUserId){
    no average — the owner asked for highest only here. */
 async function cafccRoundHighest(){
   const people=await leaguePeople('cafcc');
-  const withRound=people.filter(p=>p.gwPoints!=null);
+  /* One round only (owner correction 2027-01-01): gwPoints of the
+     latest round present, never mixed across rounds and never the
+     cumulative pts. Overall stays cumulative. */
+  const gws=people.filter(p=>p.gwPoints!=null&&p.gw!=null).map(p=>+p.gw);
+  const latestGw=gws.length?Math.max(...gws):null;
+  const withRound=people.filter(p=>p.gwPoints!=null
+    &&(latestGw==null||+p.gw===latestGw));
   const sum=roundSummary(withRound,p=>+p.gwPoints||0);
   const overall=roundSummary(people,p=>+p.pts||0);
   /* Average of the round among the 18 (0 until round points exist). */
