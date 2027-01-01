@@ -551,6 +551,7 @@ function connectEvents(){
     if(compId&&compId!=='cafcc')refreshServerLeague(true,'cafcc');
     refreshCafccLive(false);
     if(compId)refreshLeagueScoring(compId,false);
+    if(compId&&tab==='points')fetchMyRounds(compId,false);
     if(tab==='challenges'){refreshChallengeLeague(true);refreshChallengeStats(false);}
   },5000);
 }
@@ -1181,6 +1182,91 @@ function pointsGate(c,s,nowMs){
   if(!last&&next)return{locked:true,opensAt:next.start,reason:'before'};
   return{locked:false};
 }
+/* Own round history in «نقاطي» (owner request 2027-01-01): arrows
+   at the top flip between rounds; every finished round keeps its
+   own separate total and frozen squad, never accumulated into the
+   current round. Data comes from GET /me/rounds/:comp, which only
+   returns rounds actually stored on the server. Between rounds the
+   latest finished round is shown labelled as previous, while the
+   upcoming round still carries no points until it starts. */
+const myRoundsCache={},myRoundsAt={},myRoundSel={};
+function myRounds(cid){return myRoundsCache[cid]||[];}
+async function fetchMyRounds(cid,force){
+  if(!cid||!apiBase()||!currentUser||!hasServerSession())return;
+  if(!force&&Date.now()-(myRoundsAt[cid]||0)<40000)return;
+  myRoundsAt[cid]=Date.now();
+  try{
+    const data=await apiFetch('/me/rounds/'+encodeURIComponent(cid));
+    if(!data||!Array.isArray(data.rounds))return;
+    const changed=JSON.stringify(myRoundsCache[cid]||null)
+      !==JSON.stringify(data.rounds);
+    myRoundsCache[cid]=data.rounds;
+    if(changed&&tab==='points'&&compId===cid)backgroundRender();
+  }catch(e){/* keep last known rounds */}
+}
+window.fetchMyRounds=fetchMyRounds;
+function myRoundDefaultIdx(rounds){
+  let i=rounds.length-1;
+  while(i>0&&rounds[i].label==='next')i--;
+  return i;
+}
+function myRoundIdx(cid,rounds){
+  const sel=myRoundSel[cid];
+  if(sel!=null&&sel>=0&&sel<rounds.length)return sel;
+  return myRoundDefaultIdx(rounds);
+}
+window.myRoundGo=function(idx){
+  const rounds=myRounds(compId);
+  if(idx<0||idx>=rounds.length)return;
+  myRoundSel[compId]=idx;render();window.scrollTo(0,0);
+};
+function myRoundLabel(r,ar){
+  return r.label==='previous'?(ar?'الجولة اللي فاتت':'Previous round')
+    :r.label==='next'?(ar?'الجولة اللي جاية':'Next round')
+    :(ar?'الجولة الحالية':'Current round');
+}
+function myRoundSelectorHtml(cid,rounds,idx){
+  if(rounds.length<2)return'';
+  const ar=settings.lang==='ar',r=rounds[idx];
+  return `<div class="flex" style="align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+    <button class="btn ghost" ${idx<=0?'disabled':''} onclick="myRoundGo(${idx-1})">‹</button>
+    <b>${myRoundLabel(r,ar)} · ${ar?'جولة':'Round'} ${esc(String(r.round))}${r.total!=null?' · '+r.total+' '+(ar?'نقطة':'pts'):''}</b>
+    <button class="btn ghost" ${idx>=rounds.length-1?'disabled':''} onclick="myRoundGo(${idx+1})">›</button>
+  </div>`;
+}
+function myRoundViewHtml(c,rounds,idx,gate){
+  const ar=settings.lang==='ar',r=rounds[idx];
+  const selector=myRoundSelectorHtml(c.id,rounds,idx);
+  const when=gate&&gate.opensAt?gate.opensAt.toLocaleString(
+    ar?'ar-EG':settings.lang,{weekday:'long',day:'numeric',
+    month:'long',hour:'2-digit',minute:'2-digit'}):'';
+  const note=r.label==='previous'
+    ?(ar?`📌 دي نقاط جولة ${r.round} لوحدها، مش متجمعة على الجولة الحالية.`
+        :`📌 Round ${r.round} points on their own, not added to the current round.`)
+    :(ar?('🔒 دي تشكيلة الجولة الجاية، ونقاطها هتتفتح مع بداية الجولة'
+        +(when?' ('+when+')':'')+'.')
+        :('🔒 Next round squad; its points open when the round starts'
+        +(when?' ('+when+')':'')+'.'));
+  if(!r.squad||!(r.squad.squad||[]).length){
+    return `${selector}<div class="stats">
+      <div class="stat"><b>${r.total!=null?r.total:'—'}</b><span>${ar?'نقط الجولة':'Round points'}</span></div>
+      <div class="stat"><b>${esc(String(r.round))}</b><span>${ar?'الجولة':'Round'}</span></div></div>
+      <p class="note">${note}</p>
+      <p class="note">${ar?'تشكيلة الجولة دي مش محفوظة، فالمعروض مجموعها بس.':'This round squad was not stored, so only its total is shown.'}</p>`;
+  }
+  const vs=sanitizeState(c,r.squad);
+  const capP=vs.captain?playerOf(c,vs.captain):null;
+  /* Per-player points of that round only; rounds stored before
+     player points were snapshotted show — instead of borrowing
+     the current round's numbers. */
+  const pointsMap=r.label==='next'?{}:(r.squad.playerPoints||{});
+  return `${selector}<div class="stats">
+    <div class="stat"><b>${r.total!=null?r.total:'—'}</b><span>${ar?'نقط الجولة':'Round points'}</span></div>
+    <div class="stat"><b>${esc(String(r.round))}</b><span>${ar?'الجولة':'Round'}</span></div>
+    <div class="stat"><b>${capP?esc(capP.name):'—'}</b><span>© ${t().captain}</span></div></div>
+    <p class="note">${note}</p>
+    ${pitchHtml(c,vs,'view',pointsMap)}`;
+}
 /* Confederation points view: the server freezes the squad at the
    deadline and scores that; edits after the deadline belong to the
    next round. Mirror that locally with a pending snapshot (kept
@@ -1354,7 +1440,7 @@ function cardHtml(c,p,opts={}){
     ${photoHtml(c,p)}
     <div class="nm ${live?'live':''}">${esc(p.name)}</div>
     <div class="opp">${esc(opts.subLabel||oppLabel(c,p))}</div>
-    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:((opts.pointsBaseOverride!=null?opts.pointsBaseOverride:gwPoints(c,p))*(isCap?capMult:1))} ${opts.pointsLabel||t().pts}</div>`:''}
+    ${opts.showPoints?`<div class="pts ${live?'live':''}">${opts.pointsOverride!=null?opts.pointsOverride:(opts.pointsBaseOverride==='—'?'—':((opts.pointsBaseOverride!=null?opts.pointsBaseOverride:gwPoints(c,p))*(isCap?capMult:1)))} ${opts.pointsLabel||t().pts}</div>`:''}
   </div>`;
 }
 function pitchHtml(c,s,mode,pointsMap){
@@ -1380,7 +1466,7 @@ function pitchHtml(c,s,mode,pointsMap){
       h+='<div class="row">';
       const inPos=s.squad.filter(id=>playerOf(c,id)&&playerOf(c,id).pos===pos);
       for(const id of inPos){const p=playerOf(c,id);
-        h+=cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap&&pointsMap[id]!=null?pointsMap[id]:null,onclick:tap(id)});}
+        h+=cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap?(pointsMap[id]!=null?pointsMap[id]:'—'):null,onclick:tap(id)});}
       for(let i=inPos.length;i<SQUAD_NEED[pos];i++)
         h+=view?`<div class="pcard empty"><span class="plus">·</span><div class="opp" style="color:#fff">${t().pos[pos]}</div></div>`
           :`<div class="pcard empty" onclick="emptySlotTap(${pos})"><span class="plus">+</span><div class="opp" style="color:#fff">${t().pos[pos]}</div></div>`;
@@ -1391,10 +1477,10 @@ function pitchHtml(c,s,mode,pointsMap){
   const rows=[1,2,3,4].map(pos=>s.xi.filter(id=>playerOf(c,id)&&playerOf(c,id).pos===pos));
   for(const row of rows){
     h+='<div class="row">'+row.map(id=>{const p=playerOf(c,id);
-      return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap&&pointsMap[id]!=null?pointsMap[id]:null,drag:mode==='team',zone:'xi',onclick:tap(id)});}).join('')+'</div>';
+      return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap?(pointsMap[id]!=null?pointsMap[id]:'—'):null,drag:mode==='team',zone:'xi',onclick:tap(id)});}).join('')+'</div>';
   }
   h+=`<div class="bench"><h4>${t().bench}</h4><div class="row">`+s.bench.filter(id=>playerOf(c,id)).map(id=>{const p=playerOf(c,id);
-    return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap&&pointsMap[id]!=null?pointsMap[id]:null,drag:mode==='team',zone:'bench',onclick:tap(id)});}).join('')+'</div></div>';
+    return cardHtml(c,p,{state:s,mode:view?'points':mode,showPoints:mode==='points'||view,pointsBaseOverride:pointsMap?(pointsMap[id]!=null?pointsMap[id]:'—'):null,drag:mode==='team',zone:'bench',onclick:tap(id)});}).join('')+'</div></div>';
   return h+'</div>';
 }
 window.emptySlotTap=function(pos){
@@ -1412,7 +1498,7 @@ function navHtml(){
   const building=!!c&&!isComplete(c,s);
   const gate=c&&!building?pointsGate(c,s):null;
   const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],['challenges','🏆',t().challenges],['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
-  return '<nav>'+items.map(([k,ic,nm])=>{const locked=(building&&(k==='points'||k==='team'))||(k==='points'&&gate&&gate.locked);
+  return '<nav>'+items.map(([k,ic,nm])=>{const locked=building&&(k==='points'||k==='team');
     return `<button class="${tab===k?'on':''}${locked?' locked':''}" onclick="go('${k}')"><span class="ni">${locked?'🔒':ic}</span>${nm}</button>`;}).join('')+'</nav>';
 }
 window.go=function(k){
@@ -1421,13 +1507,9 @@ window.go=function(k){
     tab='transfers';render();window.scrollTo(0,0);return;
   }
   if(k==='points'){
-    const c=comp(),gate=c?pointsGate(c,getState(c)):null;
-    if(gate&&gate.locked){
-      const when=gate.opensAt?gate.opensAt.toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'';
-      toast(settings.lang==='ar'?('🔒 نقاطي هتتفتح مع بداية الجولة'+(when?' ('+when+')':'')):'🔒 My Points opens when the round starts'+(when?' ('+when+')':''));
-      tab='team';render();window.scrollTo(0,0);return;
-    }
-    if(c){if(isCafcc(c))refreshCafccLive(false);else refreshLeagueScoring(c.id,false);}
+    const c=comp();
+    if(c){fetchMyRounds(c.id,false);
+      if(isCafcc(c))refreshCafccLive(false);else refreshLeagueScoring(c.id,false);}
   }
   if(k==='challenges'){challengeViewDate=null;refreshChallengeStats(true);refreshChallengeLeague(true);}
   tab=k;render();window.scrollTo(0,0);
@@ -1459,8 +1541,8 @@ function renderPicker(){
 }
 window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-comp',id);
   const c=comp(),s=getState(c);
-  tab=!isComplete(c,s)?'transfers':(pointsGate(c,s).locked?'team':'points');
-  render();refreshData(false);refreshLeagueScoring(id,true);if(isCafcc(c))refreshCafccLive(false);};
+  tab=!isComplete(c,s)?'transfers':'points';
+  render();refreshData(false);refreshLeagueScoring(id,true);fetchMyRounds(id,true);if(isCafcc(c))refreshCafccLive(false);};
 function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
@@ -1532,7 +1614,14 @@ function render(){
   if(tab==='points'){
     const building=!isComplete(c,s);
     const gate=building?null:pointsGate(c,s);
-    if(gate&&gate.locked){
+    fetchMyRounds(c.id,false);
+    const rounds=myRounds(c.id);
+    const rIdx=rounds.length?myRoundIdx(c.id,rounds):-1;
+    const selRound=rIdx>=0?rounds[rIdx]:null;
+    const hasPast=rounds.some(r=>r.label==='previous'&&r.total!=null);
+    if(!building&&selRound&&(selRound.label!=='current'||(gate&&gate.locked))){
+      body=myRoundViewHtml(c,rounds,rIdx,gate);
+    }else if(gate&&gate.locked&&!hasPast){
       const when=gate.opensAt?gate.opensAt.toLocaleString(settings.lang==='ar'?'ar-EG':settings.lang,{weekday:'long',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}):'';
       body=`<div class="panel" style="text-align:center;padding:28px 16px">
         <div style="font-size:44px">🔒</div>
@@ -1544,8 +1633,8 @@ function render(){
     const anyLive=vs.squad.some(id=>isLive(c,playerOf(c,id).team));
     const frozenNote=isCafcc(c)&&JSON.stringify([vs.squad,vs.xi,vs.captain])!==JSON.stringify([s.squad,s.xi,s.captain])
       ?`<p class="note">📌 دي تشكيلة الجولة اللي بتتحسب نقطها دلوقتي. تعديلاتك اللي عملتها بعد الديدلاين للجولة الجاية، وهتلاقيها في «فريقي».</p>`:'';
-    body=`<div class="stats">
-      <div class="stat"><b>${totalPoints(c,vs)}</b><span>${t().total}</span></div>
+    body=`${myRoundSelectorHtml(c.id,rounds,rIdx)}<div class="stats">
+      <div class="stat"><b>${totalPoints(c,vs)}</b><span>${settings.lang==='ar'?'نقط الجولة الحالية':'Current round points'}</span></div>
       <div class="stat"><b>${fmt(s.bank)}</b><span>${t().bank}</span></div>
       <div class="stat"><b>${s.free}</b><span>${t().free}</span></div></div>
       <p class="note">${anyLive?'<span class="liveTag">'+t().live+'</span>':t().noLive}</p>
