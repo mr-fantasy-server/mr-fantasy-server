@@ -1530,6 +1530,7 @@ function headerHtml(){
 function squadBuilding(){const c=comp();return !!c&&!isComplete(c,getState(c));}
 function navHtml(){
   const c=comp(),s=c?getState(c):null;
+  if(c&&c.id==='epl'&&!isComplete(c,s))fetchFpl();
   const building=!!c&&!isComplete(c,s);
   const gate=c&&!building?pointsGate(c,s):null;
   const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],...(compId==='epl'?[['challenges','🏆',t().challenges]]:[]),['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
@@ -1593,10 +1594,25 @@ function fetchFpl(){
     try{
       if(fplData&&fplData.picks&&fplData.picks.length===15){
         const c=DATA.competitions.find(x=>x.id==='epl'),st=getState(c);
-        if(isComplete(c,st)&&!st.importedAt){
-          const byFpl=new Map(c.players.filter(pl=>pl.fplId!=null).map(pl=>[+pl.fplId,pl.id]));
-          const pickIds=fplData.picks.map(pk=>byFpl.get(+pk.element)).filter(Boolean);
-          if(pickIds.length===15&&pickIds.every(id=>st.squad.includes(id))){
+        const byFpl=new Map(c.players.filter(pl=>pl.fplId!=null).map(pl=>[+pl.fplId,pl.id]));
+        const picks=fplData.picks.map(pk=>({...pk,id:byFpl.get(+pk.element)})).filter(pk=>pk.id);
+        if(picks.length===15){
+          const pickIds=picks.map(pk=>pk.id);
+          if(isComplete(c,st)&&pickIds.every(id=>st.squad.includes(id))){
+            if(!st.importedAt){st.importedAt=Date.now();st.everComplete=true;
+              delete st.teamCreatedAt;saveState(st,'epl');}
+          }else if(!isComplete(c,st)&&st.squad.every(id=>pickIds.includes(id))){
+            /* Heal a squad broken by the old Lewis-Potter position:
+               sanitize dropped the 6th defender, leaving 14 and
+               «فريقي»/«نقاطي» locked. Rebuild the full official 15
+               (XI/bench/captain/vice) from the linked picks. */
+            st.squad=pickIds;
+            st.xi=picks.filter(pk=>pk.position<=11).map(pk=>pk.id);
+            st.bench=picks.filter(pk=>pk.position>11).map(pk=>pk.id);
+            st.captain=(picks.find(pk=>pk.isCaptain)||{}).id||st.xi[0];
+            st.vice=(picks.find(pk=>pk.isVice)||{}).id||st.xi[1];
+            picks.forEach(pk=>{if(pk.sellingPrice!=null)st.buy[pk.id]=pk.sellingPrice;});
+            if(fplData.bank!=null)st.bank=fplData.bank;
             st.importedAt=Date.now();st.everComplete=true;delete st.teamCreatedAt;
             saveState(st,'epl');
           }
@@ -1629,19 +1645,30 @@ window.openFplLeague=async function(kind,id,page){
    («ودورياتي مجتش الي فيها انا وصحابي هناك»), both inside the
    Leagues tab of the EPL section, not only in Settings. */
 let fplOverall=null; /* {loading,page,rows,hasNext,me,error} */
+function fplOverallCached(page){
+  try{const v=JSON.parse(localStorage.getItem(userPrefix()+'mf-overall-'+page));
+    return v&&v.rows&&v.rows.length?v:null;}catch(e){return null;}
+}
 window.openFplOverall=async function(page){
-  fplOverall={loading:true,page:page||1};render();
+  page=page||1;
+  const cached=fplOverallCached(page);
+  fplOverall=cached||{loading:true,page};render();
   try{
-    const d=await apiFetch('/me/fpl/overall?page='+(page||1));
-    fplOverall=d.overall;render();
-  }catch(e){fplOverall={error:(e&&e.message)||'مش قادر أجيب الترتيب العالمي دلوقتي',page:page||1};render();}
+    const d=await apiFetch('/me/fpl/overall?page='+page);
+    fplOverall=d.overall;
+    try{localStorage.setItem(userPrefix()+'mf-overall-'+page,JSON.stringify(d.overall));}catch(e){}
+    render();
+  }catch(e){
+    if(cached){fplOverall=cached;render();toast('الفانتازي الرسمي بطيء دلوقتي، دي آخر نسخة عندنا');}
+    else{fplOverall={error:'الفانتازي الرسمي بطيء ومش بيرد دلوقتي، دوس حاول تاني كمان شوية',page};render();}
+  }
 };
 window.openFplOverallMine=async function(){
   fplOverall={loading:true,page:1};render();
   try{
     const d=await apiFetch('/me/fpl/overall?mine=1');
     fplOverall=d.overall;render();
-  }catch(e){fplOverall={error:(e&&e.message)||'مش قادر أجيب صفحتك دلوقتي',page:1};render();}
+  }catch(e){fplOverall={error:'الفانتازي الرسمي بطيء ومش بيرد دلوقتي، دوس «روح لصفحتي» تاني كمان شوية',page:1};render();}
 };
 window.fplOverallGoPage=function(){
   const v=parseInt(String((($('#fplOverallPage')||{}).value)||'').replace(/[^\d]/g,''),10);
