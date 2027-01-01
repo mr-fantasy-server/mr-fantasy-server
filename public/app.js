@@ -1205,7 +1205,11 @@ function pointsGate(c,s,nowMs){
   /* Brand-new team: locked until the first round that starts after
      it was created (claimed Confederation squads never get a
      teamCreatedAt, so their existing team is not treated as new). */
-  if(s.teamCreatedAt){
+  /* Imported official FPL team (owner 2027-01-02): it already
+     exists and its round is already running, so «نقاطي» opens
+     immediately with the live round points — never locked as a
+     brand-new team until the next round. */
+  if(s.teamCreatedAt&&!s.importedAt){
     const opensAt=nextRoundStart(c,s.teamCreatedAt);
     if(opensAt&&now<opensAt.getTime())
       return{locked:true,opensAt,reason:'new'};
@@ -1539,6 +1543,7 @@ window.go=function(k){
   }
   if(k==='points'){
     const c=comp();
+    if(c&&c.id==='epl')fetchFpl();
     if(c){fetchMyRounds(c.id,false);
       if(isCafcc(c))refreshCafccLive(false);else refreshLeagueScoring(c.id,false);}
   }
@@ -1581,7 +1586,24 @@ let fplData=undefined; /* undefined=not fetched, null=not linked */
 function fetchFpl(){
   if(fplData!==undefined||!hasServerSession())return;
   fplData=null;
-  apiFetch('/me/fpl').then(d=>{fplData=(d&&d.fpl)||null;render();}).catch(()=>{});
+  apiFetch('/me/fpl').then(d=>{fplData=(d&&d.fpl)||null;
+    /* Heal a squad imported before the importedAt flag existed:
+       if the EPL squad is complete and matches the official picks,
+       mark it imported so «نقاطي» is not locked as brand-new. */
+    try{
+      if(fplData&&fplData.picks&&fplData.picks.length===15){
+        const c=DATA.competitions.find(x=>x.id==='epl'),st=getState(c);
+        if(isComplete(c,st)&&!st.importedAt){
+          const byFpl=new Map(c.players.filter(pl=>pl.fplId!=null).map(pl=>[+pl.fplId,pl.id]));
+          const pickIds=fplData.picks.map(pk=>byFpl.get(+pk.element)).filter(Boolean);
+          if(pickIds.length===15&&pickIds.every(id=>st.squad.includes(id))){
+            st.importedAt=Date.now();st.everComplete=true;delete st.teamCreatedAt;
+            saveState(st,'epl');
+          }
+        }
+      }
+    }catch(e){}
+    render();}).catch(()=>{});
 }
 let fplLeague=null; /* {kind,id,page,rows,...} official standings view */
 function fplLeagueHtml(){
@@ -1709,8 +1731,9 @@ window.unlinkFpl=async function(){
 };
 window.importFplSquad=function(){
   const f=fplData;if(!f||!f.picks||!f.picks.length){toast('مفيش تشكيلة مستوردة لسه');return;}
-  if(f.nextDeadline&&Date.now()>Date.parse(f.nextDeadline)){
-    toast('الديدلاين قفل، الاستيراد يملأ فريقك قبل الديدلاين بس ومش بيغيّر حاجة بعد القفل');return;}
+  /* Import is allowed any time, including during a running round
+     (owner 2027-01-02): it is his real official team, and after
+     import he goes straight to «نقاطي» with the live points. */
   const c=DATA.competitions.find(x=>x.id==='epl');
   const byFpl=new Map(c.players.filter(pl=>pl.fplId!=null).map(pl=>[+pl.fplId,pl]));
   const matched=[],unmatched=[];
@@ -1740,10 +1763,14 @@ window.importFplSquad=function(){
   s.captain=cap?cap.pl.id:null;s.vice=vice?vice.pl.id:null;
   s.buy={};matched.forEach(m=>{s.buy[m.pl.id]=m.pk.sellingPrice!=null?m.pk.sellingPrice:m.pl.price;});
   s.bank=round1(100-matched.reduce((a,m)=>a+s.buy[m.pl.id],0));
+  s.importedAt=Date.now();s.everComplete=true;delete s.teamCreatedAt;
   saveState(s,'epl');
   toast('استوردت تشكيلتك لقسم الإنجليزي ✅ وترتيبك العالمي هو ترتيب FPL الرسمي ('+matched.length+' لاعب)'+
     (unmatched.length?' — ما اتطابقش: '+unmatched.join('، '):''));
-  render();
+  /* Straight to «نقاطي» — not Transfers (owner 2027-01-02). */
+  compId='epl';localStorage.setItem(userPrefix()+'mf-comp','epl');
+  tab='points';render();window.scrollTo(0,0);
+  fetchMyRounds('epl',true);refreshLeagueScoring('epl',true);refreshData(false);
 };
 /* ---- FPL team planner: manage the imported official team ----
    Pitch + captain/vice + swaps + planned transfers (bank, free
