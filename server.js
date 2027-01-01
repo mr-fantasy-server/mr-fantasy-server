@@ -1940,6 +1940,14 @@ async function recomputeLeagueUser(compId,userId,scored){
     [userId,compId,total,cur.round,total,now()]);
   /* Cumulative overall for the global ranking: one row per round,
      overwritten live, summed for «أعلى واحد في العموم». */
+  /* Per-player points of THIS round travel with the snapshot, so a
+     finished round can later be shown card by card with its own
+     numbers instead of the current round's feed. */
+  pub.playerPoints={};
+  for(const id of pub.squad||[]){
+    const row=(cur.players||{})[id];
+    pub.playerPoints[id]=row?row.points:0;
+  }
   await recordRoundSnapshot(userId,compId,cur.round,pub,total);
   await dbRun(`INSERT INTO league_round_scores(user_id,comp_id,round,points,updated_at)
     VALUES(?,?,?,?,?) ON CONFLICT(user_id,comp_id,round) DO UPDATE SET
@@ -3113,6 +3121,40 @@ const server=http.createServer(async(req,res)=>{
         }
       }catch(e){console.error('h2h state inject failed',e);}
       return send(res,200,{states});
+    }
+    /* Own round history for «نقاطي» (owner request 2027-01-01):
+       flip between rounds at the top of My Points, each finished
+       round with its own separate total and frozen squad, never
+       accumulated into the current round. Only rounds actually
+       stored (cafcc_locks / league_round_scores + snapshots) are
+       returned; nothing is invented for unrecorded rounds. The
+       next-round team carries total:null, so the between-rounds
+       points gate still holds for the upcoming round. */
+    const rm=/^\/me\/rounds\/([^/]+)$/.exec(p);
+    if(rm&&req.method==='GET'){
+      const compId=decodeURIComponent(rm[1]).slice(0,40);
+      if(!['epl','laliga','seriea','bundesliga','ligue1','cafcl','cafcc']
+          .includes(compId))
+        return send(res,404,{error:'الدوري ده مش موجود'});
+      if(compId==='cafcc')await recomputeCafccSafe(false);
+      else await recomputeLeagueSafe(compId,false);
+      const row=await dbGet(
+        'SELECT state FROM states WHERE user_id=? AND comp_id=?',
+        [user.id,compId]);
+      const currentSquad=row?publicSquadState(compId,row.state):null;
+      const pts=await dbGet(
+        'SELECT gw,gw_points FROM points WHERE user_id=? AND comp_id=?',
+        [user.id,compId]);
+      const win=leaguePhase(compId);
+      const person={gwPoints:win&&win.phase==='live'&&pts
+        ?+pts.gw_points:null};
+      let rounds=[];
+      try{rounds=await participantRounds(compId,user.id,person,
+        currentSquad);}
+      catch(e){console.error('my rounds failed',compId,e);}
+      return send(res,200,{compId,rounds,
+        phase:win?win.phase:null,round:win?win.round:null,
+        nextStart:win?win.nextStart:null,updatedAt:now()});
     }
     const sm=/^\/me\/state\/(.+)$/.exec(p);
     if(sm&&req.method==='PUT'){
