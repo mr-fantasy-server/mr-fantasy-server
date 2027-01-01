@@ -330,6 +330,7 @@ async function initDb(){
     await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_code_hash TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_team_id INTEGER;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS fpl_plan TEXT;
       CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique ON users(google_sub) WHERE google_sub IS NOT NULL;`);
   }else{
     const ucols=(await dbAll('PRAGMA table_info(users)')).map(r=>r.name);
@@ -339,6 +340,8 @@ async function initDb(){
       sqlite.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
     if(!ucols.includes('fpl_team_id'))
       sqlite.exec('ALTER TABLE users ADD COLUMN fpl_team_id INTEGER');
+    if(!ucols.includes('fpl_plan'))
+      sqlite.exec('ALTER TABLE users ADD COLUMN fpl_plan TEXT');
     sqlite.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_unique
       ON users(google_sub) WHERE google_sub IS NOT NULL`);
   }
@@ -682,6 +685,13 @@ async function fplBootstrap(){
   const data=await fplJson('/bootstrap-static/');
   fplBootstrapCache={at:now(),data};return data;
 }
+let fplFixturesCache={at:0,data:null};
+async function fplFixtures(){
+  if(fplFixturesCache.data&&now()-fplFixturesCache.at<600000)
+    return fplFixturesCache.data;
+  const data=await fplJson('/fixtures/');
+  fplFixturesCache={at:now(),data};return data;
+}
 async function fplSummary(teamId){
   const [entry,history,boot]=await Promise.all([
     fplJson('/entry/'+teamId+'/'),
@@ -691,6 +701,15 @@ async function fplSummary(teamId){
     (history.current&&history.current.length?
       history.current[history.current.length-1].event:null);
   let picks=[];
+  const nextGwEarly=((boot.events||[]).find(e=>e.is_next)||{}).id||null;
+  let nextOpp={};
+  try{
+    const fx=await fplFixtures();
+    const tm0=new Map((boot.teams||[]).map(t=>[t.id,t]));
+    (fx||[]).filter(x=>x.event===nextGwEarly).forEach(x=>{
+      nextOpp[x.team_h]=(tm0.get(x.team_a)||{}).short_name+' (H)';
+      nextOpp[x.team_a]=(tm0.get(x.team_h)||{}).short_name+' (A)';});
+  }catch(e){nextOpp={};}
   if(gw){
     const d=await fplJson('/entry/'+teamId+'/event/'+gw+'/picks/');
     const el=new Map((boot.elements||[]).map(e=>[e.id,e]));
@@ -701,7 +720,16 @@ async function fplSummary(teamId){
         pos:e.element_type||null,team:(tm.get(e.team)||{}).short_name||'',
         position:pk.position,isCaptain:!!pk.is_captain,
         isVice:!!pk.is_vice_captain,multiplier:pk.multiplier,
-        sellingPrice:pk.selling_price!=null?pk.selling_price/10:null};
+        /* Public picks API omits selling_price; fall back to
+           current price as a labelled estimate for planning. */
+        sellingPrice:pk.selling_price!=null?pk.selling_price/10:
+          (e.now_cost!=null?e.now_cost/10:null),
+        price:e.now_cost!=null?e.now_cost/10:null,
+        purchasePrice:pk.purchase_price!=null?pk.purchase_price/10:null,
+        status:e.status||'a',chance:e.chance_of_playing_next_round,
+        news:e.news||'',form:e.form!=null?+e.form:null,
+        totalPoints:e.total_points!=null?e.total_points:null,
+        nextOpp:nextOpp[e.team]||''};
     });
   }
   const cur=(history.current||[]).find(h=>h.event===gw)||{};
@@ -732,7 +760,19 @@ async function fplSummary(teamId){
     startEvent:c.start_event,stopEvent:c.stop_event,
     used:usedChips.some(u=>u.name===c.name&&
       u.event>=c.start_event&&u.event<=c.stop_event)}));
-  return {teamId:+teamId,teamName:entry.name||'',
+  /* Free transfers for next GW, simulated from official history
+     (banking up to 5; wildcard/free-hit weeks do not consume FTs).
+     Labelled an estimate in the UI; official site is the truth. */
+  let freeTransfers=1;
+  const chipAt={};(history.chips||[]).forEach(c=>{chipAt[c.event]=c.name;});
+  (history.current||[]).slice().sort((a,b)=>a.event-b.event).forEach(h=>{
+    if(h.event===1){freeTransfers=1;return;}
+    const chip=chipAt[h.event];
+    if(chip==='wildcard'||chip==='freehit'){freeTransfers=Math.min(5,freeTransfers+1);return;}
+    const used=h.event_transfers||0;
+    freeTransfers=used>=freeTransfers?1:Math.min(5,freeTransfers-used+1);
+  });
+  return {teamId:+teamId,teamName:entry.name||'',freeTransfers,
     manager:((entry.player_first_name||'')+' '+(entry.player_last_name||'')).trim(),
     gameweek:gw,gwPoints:cur.points!=null?cur.points:null,
     totalPoints:entry.summary_overall_points!=null?entry.summary_overall_points:
@@ -750,6 +790,42 @@ async function fplSummary(teamId){
       totalPoints:p.total_points,rank:p.rank})),
     nextDeadline:next?next.deadline_time:null,
     nextGameweek:next?next.id:null,picks};
+}
+/* EPL global ranking = official FPL ranking (owner 2027-01-01:
+   «لا خليه ترتيب عالمي fpl» + «مش هتعمل خانتين فيها نقاطنا
+   ونقاطهم»). Only linked teams, official points/rank only;
+   our-rules points never enter this table. */
+const fplEntryCache=new Map();
+async function fplEntryCached(teamId){
+  const hit=fplEntryCache.get(teamId);
+  if(hit&&now()-hit.at<300000)return hit.data;
+  const data=await fplJson('/entry/'+teamId+'/');
+  fplEntryCache.set(teamId,{at:now(),data});return data;
+}
+async function fplGlobalRanking(meUserId){
+  const rows=await dbAll(
+    'SELECT id,name,avatar,fpl_team_id FROM users WHERE fpl_team_id IS NOT NULL',[]);
+  const people=[];
+  for(const u of rows){
+    try{
+      const e=await fplEntryCached(+u.fpl_team_id);
+      people.push({key:'user:'+u.id,name:participantName(u.name),
+        avatar:u.avatar||'',teamName:e.name||'',
+        fplTeamId:+u.fpl_team_id,
+        gwPoints:e.summary_event_points!=null?e.summary_event_points:null,
+        overallPts:e.summary_overall_points!=null?e.summary_overall_points:null,
+        overallRank:e.summary_overall_rank||null,
+        me:u.id===meUserId});
+    }catch(err){/* linked but FPL unreachable: no invented points */}
+  }
+  people.sort((a,b)=>(b.overallPts??-1)-(a.overallPts??-1)
+    ||(a.overallRank||1e12)-(b.overallRank||1e12));
+  let rank=0,prev=null;
+  people.forEach((p,i)=>{if(prev===null||p.overallPts!==prev){rank=i+1;prev=p.overallPts;}p.rank=rank;});
+  const meRow=people.find(p=>p.me)||null;
+  const meUser=await dbGet('SELECT fpl_team_id FROM users WHERE id=?',[meUserId]);
+  return {source:'fpl-official',participants:people.length,
+    meLinked:!!(meUser&&meUser.fpl_team_id),me:meRow,people};
 }
 async function fplLeagueStandings(teamId,kind,leagueId,page){
   /* Only leagues the linked team actually belongs to (checked against
@@ -777,6 +853,67 @@ async function fplLeagueStandings(teamId,kind,leagueId,page){
       drawn:r.matches_drawn!=null?r.matches_drawn:null,
       lost:r.matches_lost!=null?r.matches_lost:null,
       isMe:+r.entry===+teamId}))};
+}
+/* ---- FPL team planner (planning only, never sent to FPL) ----
+   Owner request 2027-01-01: manage the imported team like the
+   planner apps — pitch, captain/vice, swaps, planned transfers
+   with bank/hit, saved on our server. No FPL password exists in
+   this system, so nothing can or will be submitted to the
+   official account; the UI says so plainly. */
+async function fplMarket(){
+  const boot=await fplBootstrap();
+  const tm=new Map((boot.teams||[]).map(t=>[t.id,t]));
+  return (boot.elements||[]).map(e=>({element:e.id,name:e.web_name,
+    pos:e.element_type,team:(tm.get(e.team)||{}).short_name||'',
+    teamId:e.team,price:e.now_cost/10,status:e.status||'a',
+    chance:e.chance_of_playing_next_round,news:e.news||'',
+    form:e.form!=null?+e.form:null,totalPoints:e.total_points}));
+}
+function fplPlanCheck(summary,market,body){
+  const picks=Array.isArray(body.picks)?body.picks:[];
+  if(picks.length!==15)return{error:'الخطة لازم تكون 15 لاعب'};
+  const byEl=new Map(market.map(m=>[m.element,m]));
+  const seen=new Set(),posCount={},clubCount={};
+  let captain=0,vice=0;
+  for(const pk of picks){
+    const m=byEl.get(+pk.element);
+    if(!m)return{error:'لاعب مش موجود في السوق الرسمي'};
+    if(seen.has(m.element))return{error:'لاعب مكرر في الخطة'};
+    seen.add(m.element);
+    if(pk.position>=1&&pk.position<=11)posCount[m.pos]=(posCount[m.pos]||0)+1;
+    clubCount[m.teamId]=(clubCount[m.teamId]||0)+1;
+    if(clubCount[m.teamId]>3)return{error:'أكتر من 3 لعيبة من '+m.team};
+    if(pk.isCaptain)captain++;
+    if(pk.isVice)vice++;
+    if((pk.isCaptain||pk.isVice)&&pk.position>11)
+      return{error:'الكابتن والنائب لازم يكونوا أساسيين'};
+  }
+  const xi=picks.filter(p=>p.position>=1&&p.position<=11);
+  if(xi.length!==11||new Set(picks.map(p=>p.position)).size!==15)
+    return{error:'الأساسيين لازم يكونوا 11 بمراكز مظبوطة'};
+  if(posCount[1]!==1||(posCount[2]||0)<3||(posCount[3]||0)<2||(posCount[4]||0)<1)
+    return{error:'تشكيلة مش قانونية: حارس و3 دفاع و2 وسط ومهاجم على الأقل'};
+  if(captain!==1||vice!==1)return{error:'اختار كابتن واحد ونائب واحد'};
+  const orig=new Map((summary.picks||[]).map(p=>[p.element,p]));
+  const out=[...orig.keys()].filter(el=>!seen.has(el));
+  const inn=[...seen].filter(el=>!orig.has(el));
+  const sellOut=out.reduce((a,el)=>a+(orig.get(el).sellingPrice||0),0);
+  const buyIn=inn.reduce((a,el)=>a+(byEl.get(el).price||0),0);
+  const bank=Math.round(((summary.bank||0)+sellOut-buyIn)*10)/10;
+  if(bank<0)return{error:'البنك مش مكفي، ناقص '+Math.abs(bank).toFixed(1)};
+  const chip=body.chip||null;
+  if(chip){
+    const w=(summary.chipWindows||[]).find(c=>c.name===chip&&!c.used&&
+      summary.nextGameweek>=c.startEvent&&summary.nextGameweek<=c.stopEvent);
+    if(!w)return{error:'الخاصية دي مش متاحة للجولة الجاية'};
+  }
+  const transfers=inn.length;
+  const hit=(chip==='wildcard'||chip==='freehit')?0:
+    Math.max(0,transfers-(summary.freeTransfers||1))*4;
+  return{plan:{teamId:summary.teamId,gameweek:summary.nextGameweek,
+    picks:picks.map(p=>({element:+p.element,position:+p.position,
+      isCaptain:!!p.isCaptain,isVice:!!p.isVice})),
+    chip,transfers,hit,bank,savedAt:now()}};
 }
 /* ---- Google sign-in (OAuth 2.0 authorization code) ----
    Needs GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in Vercel env vars
@@ -3235,6 +3372,41 @@ const server=http.createServer(async(req,res)=>{
       await dbRun('UPDATE users SET fpl_team_id=NULL WHERE id=?',[user.id]);
       return send(res,200,{ok:true});
     }
+    if(p==='/me/fpl/plan'&&req.method==='GET'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      if(!user.fpl_team_id)return send(res,400,{error:'اربط فريقك الرسمي الأول'});
+      try{
+        const summary=await fplSummary(user.fpl_team_id);
+        let plan=null;
+        try{plan=user.fpl_plan?JSON.parse(user.fpl_plan):null;}catch(e){plan=null;}
+        if(plan&&(plan.teamId!==user.fpl_team_id||
+          plan.gameweek!==summary.nextGameweek))plan=null;
+        return send(res,200,{ok:true,fpl:summary,plan,market:await fplMarket()});
+      }catch(e){return send(res,502,{error:'الفانتازي الرسمي مش بيرد دلوقتي، حاول كمان شوية'});}
+    }
+    if(p==='/me/fpl/plan'&&req.method==='POST'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      if(!user.fpl_team_id)return send(res,400,{error:'اربط فريقك الرسمي الأول'});
+      const b=await readBody(req);
+      try{
+        const summary=await fplSummary(user.fpl_team_id);
+        if(summary.nextDeadline&&now()>Date.parse(summary.nextDeadline))
+          return send(res,400,{error:'ديدلاين الجولة قفل، الخطة للجولة اللي بعدها'});
+        const checked=fplPlanCheck(summary,await fplMarket(),b);
+        if(checked.error)return send(res,400,{error:checked.error});
+        await dbRun('UPDATE users SET fpl_plan=? WHERE id=?',
+          [JSON.stringify(checked.plan),user.id]);
+        return send(res,200,{ok:true,plan:checked.plan});
+      }catch(e){return send(res,502,{error:'مش قادر أحفظ الخطة دلوقتي'});}
+    }
+    if(p==='/me/fpl/plan'&&req.method==='DELETE'){
+      const user=await authUser(req);
+      if(!user)return send(res,401,{error:'unauthorized'});
+      await dbRun('UPDATE users SET fpl_plan=NULL WHERE id=?',[user.id]);
+      return send(res,200,{ok:true});
+    }
     if(p==='/auth/register'&&req.method==='POST'){
       const b=await readBody(req);
       const email=String(b.email||'').trim().toLowerCase();
@@ -3881,8 +4053,10 @@ const server=http.createServer(async(req,res)=>{
       const win=leaguePhase(compId);
       if(GLOBAL_COMPS.includes(compId)){
         const global=await globalRanking(compId,user.id);
+        const fplGlobal=compId==='epl'
+          ?await fplGlobalRanking(user.id).catch(()=>null):null;
         return send(res,200,{people:global.people,
-          global,phase:global.phase,nextStart:global.nextStart,
+          global,fplGlobal,phase:global.phase,nextStart:global.nextStart,
           round:global.round,h2h:null,updatedAt:now()});
       }
       if(compId==='cafcc'){
