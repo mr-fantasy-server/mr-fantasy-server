@@ -3398,7 +3398,13 @@ const server=http.createServer(async(req,res)=>{
     await dbReady;
     if(req.method==='OPTIONS')return send(res,204,{});
     if(p==='/health'){await q('SELECT 1 AS ok');
-      return send(res,200,{ok:true,service:'mr-fantasy',db:USE_PG?'postgres':'sqlite',time:now()});}
+      /* mailConfigured is a boolean only: lets monitoring catch an
+         unconfigured reset-email service without sending any code and
+         without exposing any SMTP value. */
+      const mailConfigured=!!(process.env.SMTP_HOST&&process.env.SMTP_USER&&process.env.SMTP_PASS);
+      const googleConfigured=!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET);
+      const challengesCrossesEnabled=process.env.CHALLENGE_CROSSES_ENABLED==='1';
+      return send(res,200,{ok:true,service:'mr-fantasy',db:USE_PG?'postgres':'sqlite',mailConfigured,googleConfigured,challengesCrossesEnabled,time:now()});}
     /* Count every Android download-button click, then redirect to the
        permanent APK file. A counter/database hiccup must never block
        the actual download, so redirect even if incrementing fails. */
