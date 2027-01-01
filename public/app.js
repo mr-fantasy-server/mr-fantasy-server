@@ -1588,7 +1588,7 @@ function fplLeagueHtml(){
   const L=fplLeague;if(!L)return '';
   if(L.loading)return '<p class="note mt">بجيب ترتيب الدوري من الفانتازي الرسمي…</p>';
   const rows=(L.rows||[]).map(r=>`<div class="note" ${r.isMe?'style="font-weight:bold"':''}>${r.rank}. ${esc(r.teamName)} (${esc(r.manager)}) — جولة ${r.gwPoints!=null?r.gwPoints:'—'} · مجموع ${r.total!=null?r.total:'—'}${r.played!=null?' · لعب '+r.played+' كسب '+r.won+' اتعادل '+r.drawn+' خسر '+r.lost:''}${r.isMe?' ← انت':''}</div>`).join('');
-  return `<div class="accountBox mt" style="display:block"><b>${L.kind==='h2h'?'⚔️':'🏆'} ${esc(L.name)} — ترتيب الفانتازي الرسمي</b>
+  return `<div class="accountBox mt" style="display:block"><b>${L.kind==='h2h'?'⚔️':'🏆'} ${esc(L.name)} — الترتيب الرسمي FPL بنقطهم</b>
     <p class="note">ترتيبك ${L.myRank!=null?L.myRank:'—'}${L.rankCount?' من '+L.rankCount:''} · صفحة ${L.page} (كل صفحة 50 فريق)</p>
     ${rows||'<p class="note">مفيش صفوف في الصفحة دي.</p>'}
     <div class="flex mt">${L.page>1?`<button class="btn ghost small" onclick="openFplLeague('${L.kind}',${L.leagueId},${L.page-1})">الصفحة اللي فاتت</button>`:''}
@@ -1619,11 +1619,12 @@ function fplBoxHtml(){
     المجموع الرسمي: <b>${f.totalPoints!=null?f.totalPoints:'—'}</b>${f.overallRank?' · ترتيبك العالمي '+f.overallRank:''}<br>
     ${f.teamValue!=null?'قيمة فريقك '+f.teamValue+' · البنك '+(f.bank!=null?f.bank:'—')+' · ':''}${f.totalTransfers!=null?'ترانسفيراتك '+f.totalTransfers+' · ':''}
     الخواص اللي لسه معاك: ${chipsLeft.length?chipsLeft.map(c=>chipName(c.name)+' (لحد جولة '+c.stopEvent+')').join('، '):'مفيش'}<br>
-    دي كلها بيانات الفانتازي الرسمي لوحدها، مش بتتخلط بنقط Mr. Fantasy ولا دورياته ولا ترتيبه.</p>
+    دي بيانات الرسمي FPL، والترتيب العالمي في قسم الإنجليزي هو الترتيب العالمي FPL الرسمي بنقطهم دي نفسها، مفيش ترتيب تاني بنقط تانية يلخبطك.</p>
     <div class="flex mt"><button class="btn gold small" onclick="importFplSquad()">استورد تشكيلتي لقسم الإنجليزي ⬇️</button>
     <button class="btn ghost small" onclick="fplData=undefined;fplLeague=null;fetchFpl();render()">حدّث</button>
     <button class="btn danger small" onclick="unlinkFpl()">فك الربط</button></div>
-    <p class="note mt"><b>دورياتك في الفانتازي الرسمي (${(f.leagues||[]).length})</b> — دوس على أي دوري تشوف ترتيبه:</p>
+    ${fplPlannerHtml()}
+    <p class="note mt"><b>دورياتك الرسمية FPL (${(f.leagues||[]).length})</b> — دوس على أي دوري تشوف ترتيبه:</p>
     ${leagues||'<p class="note">مفيش دوريات ظاهرة في حسابك الرسمي.</p>'}
     ${fplLeagueHtml()}
     <details class="mt"><summary>نقطك جولة جولة في الفانتازي الرسمي</summary>${rounds}</details>`;
@@ -1633,12 +1634,12 @@ window.linkFpl=async function(){
   if(!id){toast('اكتب رقم فريقك في الفانتازي الأول');return;}
   try{
     const d=await apiFetch('/me/fpl/link',{method:'POST',body:{teamId:id}});
-    fplData=d.fpl;render();
+    fplData=d.fpl;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
     toast('اتربط فريقك الرسمي ⚽ '+((d.fpl&&d.fpl.teamName)||''));
   }catch(e){toast((e&&e.message)||'مش قادر أربط الفريق');}
 };
 window.unlinkFpl=async function(){
-  try{await apiFetch('/me/fpl/unlink',{method:'POST',body:{}});fplData=null;render();
+  try{await apiFetch('/me/fpl/unlink',{method:'POST',body:{}});fplData=null;fplPlan=null;fplPlanLoaded=false;fplMarket=null;render();
     toast('اتفك ربط الفانتازي الرسمي');}catch(e){toast('مش قادر أفك الربط دلوقتي');}
 };
 window.importFplSquad=function(){
@@ -1661,10 +1662,179 @@ window.importFplSquad=function(){
   s.buy={};matched.forEach(m=>{s.buy[m.pl.id]=m.pk.sellingPrice!=null?m.pk.sellingPrice:m.pl.price;});
   s.bank=round1(100-matched.reduce((a,m)=>a+s.buy[m.pl.id],0));
   saveState(s,'epl');
-  toast('استوردت تشكيلتك الرسمية لقسم الإنجليزي ✅ ('+matched.length+' لاعب)'+
+  toast('استوردت تشكيلتك لقسم الإنجليزي ✅ وترتيبك العالمي هو ترتيب FPL الرسمي ('+matched.length+' لاعب)'+
     (unmatched.length?' — ما اتطابقش: '+unmatched.join('، '):''));
   render();
 };
+/* ---- FPL team planner: manage the imported official team ----
+   Pitch + captain/vice + swaps + planned transfers (bank, free
+   transfers, hit) + chip, saved on our server. Planning only:
+   nothing is ever sent to the official FPL account (no password
+   exists here), and the UI says so. */
+let fplPlan=null; /* {picks:[{element,position,isCaptain,isVice}],chip} */
+let fplMarket=null,fplPlanLoaded=false,fplSel=null,fplSwap=false,fplTransferOut=null;
+function fplPlanInit(){
+  if(fplPlanLoaded||!fplData)return;
+  fplPlanLoaded=true;
+  apiFetch('/me/fpl/plan').then(d=>{
+    fplMarket=d.market||[];
+    if(d.plan&&d.plan.picks)fplPlan={picks:d.plan.picks,chip:d.plan.chip||null,saved:d.plan};
+    else fplPlan={picks:(fplData.picks||[]).map(p=>({element:p.element,position:p.position,isCaptain:p.isCaptain,isVice:p.isVice})),chip:null};
+    render();
+  }).catch(()=>{fplPlanLoaded=false;});
+}
+function fplPlayer(el){
+  const orig=(fplData.picks||[]).find(p=>p.element===el);
+  const m=(fplMarket||[]).find(x=>x.element===el);
+  return Object.assign({},m||{},orig||{},{element:el,
+    name:(orig&&orig.name)||(m&&m.name)||('#'+el),
+    pos:(orig&&orig.pos)||(m&&m.pos),team:(orig&&orig.team)||(m&&m.team)||'',
+    price:(m&&m.price!=null)?m.price:(orig&&orig.price)});
+}
+function fplPlanStats(){
+  const f=fplData,orig=new Map((f.picks||[]).map(p=>[p.element,p]));
+  const cur=new Set(fplPlan.picks.map(p=>p.element));
+  const out=[...orig.keys()].filter(el=>!cur.has(el));
+  const inn=[...cur].filter(el=>!orig.has(el));
+  const sell=out.reduce((a,el)=>a+(orig.get(el).sellingPrice||0),0);
+  const buy=inn.reduce((a,el)=>a+(fplPlayer(el).price||0),0);
+  const bank=Math.round(((f.bank||0)+sell-buy)*10)/10;
+  const ft=f.freeTransfers||1;
+  const hit=(fplPlan.chip==='wildcard'||fplPlan.chip==='freehit')?0:
+    Math.max(0,inn.length-ft)*4;
+  return{bank,ft,transfers:inn.length,hit,
+    out:out.map(el=>orig.get(el).name),inn:inn.map(el=>fplPlayer(el).name)};
+}
+function fplFormationOk(picks){
+  const c={};picks.filter(p=>p.position<=11).forEach(p=>{
+    const pos=fplPlayer(p.element).pos;c[pos]=(c[pos]||0)+1;});
+  return c[1]===1&&(c[2]||0)>=3&&(c[3]||0)>=2&&(c[4]||0)>=1;
+}
+window.fplTap=function(el){
+  if(fplSwap&&fplSel&&fplSel!==el){
+    const a=fplPlan.picks.find(p=>p.element===fplSel);
+    const b=fplPlan.picks.find(p=>p.element===el);
+    const pa=a.position;a.position=b.position;b.position=pa;
+    if(!fplFormationOk(fplPlan.picks)){
+      const pb=a.position;a.position=b.position;b.position=pb;
+      toast('التبديل ده يبوظ التشكيلة، لازم حارس و3 دفاع و2 وسط ومهاجم على الأقل');
+    }else{
+      /* captain/vice must stay starters */
+      [a,b].forEach(p=>{if(p.position>11){p.isCaptain=false;p.isVice=false;}});
+      if(!fplPlan.picks.some(p=>p.isCaptain)){
+        const xi=fplPlan.picks.filter(p=>p.position<=11).sort((x,y)=>x.position-y.position);
+        if(xi[0])xi[0].isCaptain=true;}
+      if(!fplPlan.picks.some(p=>p.isVice)){
+        const xi=fplPlan.picks.filter(p=>p.position<=11&&!p.isCaptain);
+        if(xi[0])xi[0].isVice=true;}
+      toast('اتبدلوا ✅');
+    }
+    fplSwap=false;fplSel=null;render();return;
+  }
+  fplSel=(fplSel===el?null:el);render();
+};
+window.fplSetCap=function(el,vice){
+  fplPlan.picks.forEach(p=>{
+    if(vice){if(p.element===el){p.isVice=true;p.isCaptain=false;}else p.isVice=false;}
+    else{if(p.element===el){p.isCaptain=true;p.isVice=false;}else p.isCaptain=false;}
+  });
+  if(!fplPlan.picks.some(p=>p.isCaptain))fplPlan.picks.find(p=>p.position<=11&&!p.isVice).isCaptain=true;
+  if(!fplPlan.picks.some(p=>p.isVice))fplPlan.picks.find(p=>p.position<=11&&!p.isCaptain).isVice=true;
+  render();
+};
+window.fplDoTransfer=function(inEl){
+  const pk=fplPlan.picks.find(p=>p.element===fplTransferOut);
+  if(!pk)return;
+  const club=fplPlayer(inEl).team;
+  const sameClub=fplPlan.picks.filter(p=>p.element!==fplTransferOut&&
+    fplPlayer(p.element).team===club).length;
+  if(sameClub>=3){toast('عندك 3 لعيبة من '+club+' خلاص، ده الحد الأقصى');return;}
+  pk.element=inEl;fplTransferOut=null;fplSel=inEl;render();
+};
+window.fplSavePlan=async function(){
+  try{
+    const d=await apiFetch('/me/fpl/plan',{method:'POST',
+      body:{picks:fplPlan.picks,chip:fplPlan.chip}});
+    fplPlan.saved=d.plan;render();
+    toast('اتحفظت خطتك على السيرفر ✅ ترانسفير '+d.plan.transfers+
+      (d.plan.hit?' · خصم '+d.plan.hit:' · من غير خصم')+' · البنك '+d.plan.bank);
+  }catch(e){toast((e&&e.message)||'مش قادر أحفظ الخطة');}
+};
+window.fplResetPlan=async function(){
+  try{await apiFetch('/me/fpl/plan',{method:'DELETE'});}catch(e){}
+  fplPlan={picks:(fplData.picks||[]).map(p=>({element:p.element,position:p.position,isCaptain:p.isCaptain,isVice:p.isVice})),chip:null};
+  fplSel=null;fplSwap=false;fplTransferOut=null;render();
+  toast('رجعت لتشكيلتك الرسمية زي ما هي');
+};
+function fplPlannerHtml(){
+  fplPlanInit();
+  const f=fplData;
+  if(!fplPlan||!fplMarket)return '<p class="note mt">بجهز ملعب فريقك الرسمي…</p>';
+  const st=fplPlanStats();
+  const dl=f.nextDeadline?new Date(f.nextDeadline):null;
+  const dlTxt=dl?dl.toLocaleString('ar-EG',{weekday:'long',day:'numeric',month:'long',hour:'numeric',minute:'2-digit'}):'—';
+  const card=pk=>{
+    const p=fplPlayer(pk.element);
+    const sel=fplSel===pk.element;
+    return `<button onclick="fplTap(${pk.element})" style="flex:1;min-width:56px;max-width:92px;background:${sel?'#f5c542':'rgba(0,0,0,.55)'};color:${sel?'#111':'#fff'};border:1px solid ${sel?'#f5c542':'rgba(255,255,255,.35)'};border-radius:10px;padding:6px 2px;font-size:11px;line-height:1.35">
+      <b>${esc(p.name)}</b>${pk.isCaptain?' ©':''}${pk.isVice?' Ⓥ':''}<br>
+      <span style="opacity:.85">${esc(p.team)} · ${p.price!=null?p.price:'—'}</span><br>
+      <span style="opacity:.7">${esc(p.nextOpp||'')}</span>
+      ${p.status&&p.status!=='a'?'<br>⚠️ '+(p.chance!=null?p.chance+'%':''):''}</button>`;
+  };
+  const row=pos=>`<div style="display:flex;gap:6px;justify-content:center;margin:6px 0">${
+    fplPlan.picks.filter(p=>p.position<=11&&fplPlayer(p.element).pos===pos)
+      .sort((a,b)=>a.position-b.position).map(card).join('')}</div>`;
+  const bench=fplPlan.picks.filter(p=>p.position>11)
+    .sort((a,b)=>a.position-b.position).map(card).join('');
+  const selPk=fplPlan.picks.find(p=>p.element===fplSel);
+  const selHtml=selPk?`<div class="flex mt" style="flex-wrap:wrap;gap:6px">
+    <b>${esc(fplPlayer(selPk.element).name)}</b>
+    ${selPk.position<=11?`<button class="btn gold small" onclick="fplSetCap(${selPk.element},false)">© كابتن</button>
+    <button class="btn ghost small" onclick="fplSetCap(${selPk.element},true)">Ⓥ نائب</button>`:''}
+    <button class="btn ghost small" onclick="fplSwap=true;toast('دوس على اللاعب اللي هيبدل معاه')">🔁 بدّل</button>
+    <button class="btn ghost small" onclick="fplTransferOut=${selPk.element};render()">↔️ ترانسفير بره</button></div>`:'';
+  let transferHtml='';
+  if(fplTransferOut){
+    const outP=fplPlayer(fplTransferOut);
+    const q=((document.getElementById('fplSearch')||{}).value||'').toLowerCase();
+    const list=(fplMarket||[]).filter(m=>m.pos===outP.pos&&
+      !fplPlan.picks.some(p=>p.element===m.element)&&
+      (!q||m.name.toLowerCase().includes(q)))
+      .sort((a,b)=>b.price-a.price).slice(0,40)
+      .map(m=>`<button class="btn ghost small" style="display:block;width:100%;text-align:right;margin-top:4px" onclick="fplDoTransfer(${m.element})">${esc(m.name)} (${esc(m.team)}) · ${m.price} · نقط ${m.totalPoints}${m.status!=='a'?' ⚠️':''}</button>`).join('');
+    transferHtml=`<div class="accountBox mt" style="display:block"><b>↔️ اختار بديل ${esc(outP.name)}</b>
+      <input id="fplSearch" type="text" placeholder="دور على لاعب…" oninput="render()" value="${esc(q)}">
+      ${list||'<p class="note">مفيش لعيبة مطابقة.</p>'}
+      <button class="btn ghost small mt" onclick="fplTransferOut=null;render()">إلغاء</button></div>`;
+  }
+  const chipName=n=>({wildcard:'وايلد كارد',freehit:'فري هيت',bboost:'بينش بوست','3xc':'تريبل كابتن'})[n]||n;
+  const chips=(f.chipWindows||[]).filter(c=>!c.used&&f.nextGameweek>=c.startEvent&&f.nextGameweek<=c.stopEvent);
+  return `<div class="accountBox mt" style="display:block">
+    <b>🏟️ إدارة فريقك الرسمي — جولة ${f.nextGameweek||'—'}</b>
+    <p class="note">ديدلاين الجولة الجاية: <b>${dlTxt}</b> · البنك (تقدير بسعر البيع الحالي) <b>${st.bank}</b> ·
+    ترانسفيرات مجانية (تقدير): <b>${st.ft}</b> · ترانسفيرات الخطة: <b>${st.transfers}</b>${st.hit?' · خصم <b>'+st.hit+'</b> نقطة':' · من غير خصم'}<br>
+    ${st.transfers?'بره: '+st.out.map(esc).join('، ')+' ← جوه: '+st.inn.map(esc).join('، ')+'<br>':''}
+    دي خطة تخطيط عندنا بس، <b>مش بتتبعت لحسابك الرسمي</b> ولا بنطلب باسوردك أبدًا. نفّذها بنفسك على موقع الفانتازي قبل الديدلاين.</p>
+    <div style="background:linear-gradient(#14532d,#166534);border-radius:14px;padding:10px 6px">
+      ${row(1)}${row(2)}${row(3)}${row(4)}
+      <div style="border-top:1px dashed rgba(255,255,255,.4);margin-top:8px;padding-top:4px">
+      <div style="text-align:center;color:#fff;font-size:11px">الدكة</div>
+      <div style="display:flex;gap:6px;justify-content:center;margin:6px 0">${bench}</div></div>
+    </div>
+    ${selHtml}${transferHtml}
+    <div class="flex mt" style="flex-wrap:wrap;gap:6px;align-items:center">
+      <label style="margin:0">خاصية الخطة:</label>
+      <select onchange="fplPlan.chip=this.value||null;render()">
+        <option value="">من غير خاصية</option>
+        ${chips.map(c=>`<option value="${c.name}" ${fplPlan.chip===c.name?'selected':''}>${chipName(c.name)}</option>`).join('')}
+      </select>
+      <button class="btn gold small" onclick="fplSavePlan()">💾 احفظ الخطة</button>
+      <button class="btn ghost small" onclick="fplResetPlan()">↩️ ارجع للرسمي</button>
+    </div>
+    ${fplPlan.saved?'<p class="note">فيه خطة محفوظة على السيرفر للجولة دي ✅</p>':''}
+  </div>`;
+}
 function settingsHtml(inPicker){
   return `${currentUser?`<div class="accountBox"><span class="profileHead">${avatarHtml(currentProfile.name||currentUser,currentProfile.avatar)}<span><b>${esc(currentProfile.name||'')}</b><br><small dir="ltr">${esc(currentUser)}</small></span></span><button class="btn danger small" onclick="logout()">تسجيل الخروج</button></div>
   <div class="accountBox" style="display:block"><b>صورتك واسمك في الدوريات</b>
@@ -3041,11 +3211,29 @@ function leaguesHtml(c,s){
   const people=live?rawPeople.filter(m=>!m.summary&&!(m.key||'').startsWith('summary:'))
     :(isCafcc(c)?[...(c.userData.people||[])].sort((a,b)=>b.pts-a.pts):[]);
   let classic='';
-  if(!isCafcc(c)&&srv&&srv.global){
+  if(c.id==='epl'){
+    /* Owner 2027-01-01: EPL global ranking IS the official FPL
+       global ranking; no parallel our-rules ranking box here. */
+    const fg=srv&&srv.fplGlobal;
+    if(!fg){
+      classic=`<div class="panel"><h3>🌍 الترتيب العالمي FPL</h3>
+        <p class="note">جارٍ تحميل الترتيب العالمي FPL الرسمي من السيرفر…</p></div>`;
+    }else{
+      const rows=(fg.people||[]).map((m,i)=>personRowHtml(c.id,m,(m.rank||i+1)-1,
+        `<td><b>${m.gwPoints??'—'}</b></td><td>${m.overallPts??'—'}</td><td>${m.overallRank?('#'+m.overallRank.toLocaleString('en')):'—'}</td>`,false)).join('');
+      classic=`<div class="panel"><h3>🌍 الترتيب العالمي FPL</h3>
+        <p class="note">ده الترتيب العالمي الرسمي FPL بنقطهم، وكل اللي رابط فريقه عندنا مرتب بنقطه الرسمية. مفيش ترتيب تاني بنقط تانية في الإنجليزي.</p>
+        ${fg.me?`<p class="note">ترتيبك العالمي الرسمي: <b>#${fg.me.overallRank?fg.me.overallRank.toLocaleString('en'):'—'}</b> · نقطك الرسمية <b>${fg.me.overallPts??'—'}</b> · ترتيبك بين اللي رابطين عندنا: ${fg.me.rank} / ${fg.participants}</p>`
+          :`<p class="note"><b>انت لسه مش رابط فريقك الرسمي.</b> اربطه برقم فريقك من الإعدادات عشان تظهر في الترتيب العالمي FPL بنقطك وترتيبك الرسميين.</p>`}
+        ${rows?`<table><tr><th>#</th><th></th><th>الجولة</th><th>المجموع الرسمي</th><th>الترتيب العالمي</th></tr>${rows}</table>`
+          :'<p class="note">لسه محدش ربط فريقه الرسمي. اربط فريقك وهتظهر هنا على طول.</p>'}
+        </div>`;
+    }
+  }else if(!isCafcc(c)&&srv&&srv.global){
     const g=srv.global;
     const hi=g.highest,ov=g.highestOverall;
-    classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'} — ${esc(challengeCompName(c))}</h3>
-      <p class="note">${g.phase!=='live'?(ar?('الأعلى في الجولة والأفريدج من الجولة اللي فاتت'+(g.summaryRound?' (جولة '+g.summaryRound+')':'')+' لوحدها، والأعلى عمومًا بالمجموع التراكمي'):('Manager of the round and average are last round only; highest overall is cumulative')):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، ونقط الجولة لوحدها غير المجموع التراكمي':'Everyone with a team in this section; round points are separate from the cumulative total')}</p>
+    classic=`<div class="panel"><h3>🌍 ${ar?'ترتيب Mr. Fantasy بقوانينا':'Mr. Fantasy ranking (our rules)'} — ${esc(challengeCompName(c))}</h3>
+      <p class="note">${g.phase!=='live'?(ar?('الأعلى في الجولة والأفريدج من الجولة اللي فاتت'+(g.summaryRound?' (جولة '+g.summaryRound+')':'')+' لوحدها، والأعلى عمومًا بالمجموع التراكمي'):('Manager of the round and average are last round only; highest overall is cumulative')):(ar?'كل اللي مثبّت البرنامج وعمل فريق في القسم ده، ونقط الجولة لوحدها غير المجموع التراكمي. ده ترتيب Mr. Fantasy بقوانين نقطنا، منفصل تمامًا عن الترتيب الرسمي FPL بنقطهم اللي في شاشة الربط':'Everyone with a team in this section; round points are separate from the cumulative total')}</p>
       ${summaryBoxesHtml(c.id,hi,ov,g.average,ar)}
       <p class="note">${ar?'ترتيبك':'Your rank'}: ${g.me?g.me.rank+' / '+g.participants:'—'}</p>
       ${people.length?`<table><tr><th>#</th><th></th><th>${ar?'الجولة':'Round'}</th><th>${ar?'العموم':'Overall'}</th></tr>
@@ -3065,8 +3253,8 @@ function leaguesHtml(c,s){
       <table><tr><th>#</th><th></th><th>${t().pts}</th></tr>
       ${[...people].sort((a,b)=>b.pts-a.pts).map((m,i)=>personRowHtml(c.id,m,i,null,!!(hi&&hi.pts>0&&((hi.key&&m.key===hi.key)||m.name===hi.name)))).join('')}</table></div>`;
   }else if(!isCafcc(c)){
-    classic=`<div class="panel"><h3>🌍 ${ar?'الترتيب العالمي':'Global ranking'}</h3>
-      <p class="note">${ar?'جارٍ تحميل الترتيب العالمي من السيرفر…':'Loading the global ranking…'}</p></div>`;
+    classic=`<div class="panel"><h3>🌍 ${ar?'ترتيب Mr. Fantasy بقوانينا':'Mr. Fantasy ranking (our rules)'}</h3>
+      <p class="note">${ar?'جارٍ تحميل ترتيب Mr. Fantasy بقوانينا من السيرفر…':'Loading the global ranking…'}</p></div>`;
   }
   const ins=insightsCache[c.id];
   return classic+(isCafcc(c)?cafccH2hHtml(c,s):'')
