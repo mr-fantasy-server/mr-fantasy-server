@@ -1,4 +1,5 @@
 'use strict';
+const MF_UI_VERSION=55; /* heal+leagues retry 2027-01-02 */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const L={
@@ -1530,7 +1531,7 @@ function headerHtml(){
 function squadBuilding(){const c=comp();return !!c&&!isComplete(c,getState(c));}
 function navHtml(){
   const c=comp(),s=c?getState(c):null;
-  if(c&&c.id==='epl'&&!isComplete(c,s))fetchFpl();
+  if(c&&c.id==='epl')fetchFpl();
   const building=!!c&&!isComplete(c,s);
   const gate=c&&!building?pointsGate(c,s):null;
   const items=[['points','⭐',t().points],['team','👕',t().team],['transfers','🔁',t().transfers],...(compId==='epl'?[['challenges','🏆',t().challenges]]:[]),['leagues','👥',t().leagues],['fixtures','📅',t().fixtures],['table','📊',t().table],['settings','⚙️',t().settings]];
@@ -1549,6 +1550,7 @@ window.go=function(k){
       if(isCafcc(c))refreshCafccLive(false);else refreshLeagueScoring(c.id,false);}
   }
   if(k==='challenges'&&compId!=='epl'){tab='points';render();window.scrollTo(0,0);return;}
+  if(k==='leagues'&&compId==='epl')fetchFpl(true);
   if(k==='challenges'){challengeViewDate=null;refreshChallengeStats(true);refreshChallengeLeague(true);}
   tab=k;render();window.scrollTo(0,0);
 };
@@ -1584,9 +1586,11 @@ window.pickComp=function(id){compId=id;localStorage.setItem(userPrefix()+'mf-com
 
 /* ---- Official FPL link (Team ID only, no password ever) ---- */
 let fplData=undefined; /* undefined=not fetched, null=not linked */
-function fetchFpl(){
-  if(fplData!==undefined||!hasServerSession())return;
-  fplData=null;
+let fplFetchAt=0,fplFetchBusy=false;
+function fetchFpl(force){
+  if(!hasServerSession()||fplFetchBusy)return;
+  if(!force&&fplData!==undefined&&Date.now()-fplFetchAt<60000)return;
+  fplFetchBusy=true;fplFetchAt=Date.now();
   apiFetch('/me/fpl').then(d=>{fplData=(d&&d.fpl)||null;
     /* Heal a squad imported before the importedAt flag existed:
        if the EPL squad is complete and matches the official picks,
@@ -1601,7 +1605,7 @@ function fetchFpl(){
           if(isComplete(c,st)&&pickIds.every(id=>st.squad.includes(id))){
             if(!st.importedAt){st.importedAt=Date.now();st.everComplete=true;
               delete st.teamCreatedAt;saveState(st,'epl');}
-          }else if(!isComplete(c,st)&&st.squad.every(id=>pickIds.includes(id))){
+          }else if(!isComplete(c,st)&&(st.squad.every(id=>pickIds.includes(id))||st.squad.filter(id=>pickIds.includes(id)).length>=12)){
             /* Heal a squad broken by the old Lewis-Potter position:
                sanitize dropped the 6th defender, leaving 14 and
                «فريقي»/«نقاطي» locked. Rebuild the full official 15
@@ -1619,7 +1623,9 @@ function fetchFpl(){
         }
       }
     }catch(e){}
-    render();}).catch(()=>{});
+    render();}).catch(()=>{fplData=undefined;
+      setTimeout(()=>fetchFpl(true),5000);})
+    .finally(()=>{fplFetchBusy=false;});
 }
 let fplLeague=null; /* {kind,id,page,rows,...} official standings view */
 function fplLeagueHtml(){
@@ -1681,7 +1687,7 @@ function fplOverallHtml(fg){
   const o=fplOverall||{loading:true,page:1};
   const me=o.me||(fg&&fg.me?{rank:fg.me.overallRank,total:fg.me.overallPts,
     gwPoints:fg.me.gwPoints,myPage:fg.me.overallRank?Math.max(1,Math.floor((fg.me.overallRank-1)/50)+1):null}:null);
-  const head=`<h3>🌍 الترتيب العالمي FPL — كل الناس</h3>
+  const head=`<h3>🌍 الترتيب العالمي FPL — كل الناس</h3><p class="note">واجهة v${MF_UI_VERSION}</p>
     <p class="note">ده ترتيب Overall الرسمي كله من الفانتازي الرسمي، كل اللي بيلعبوا فانتازي مش بس اللي منزّلين Mr. Fantasy، بنقطهم الرسمية. كل صفحة 50 فريق.</p>
     ${me&&me.rank?`<p class="note">ترتيبك العالمي الرسمي: <b>#${me.rank.toLocaleString('en')}</b>${me.participants?' من '+me.participants.toLocaleString('en'):''} · نقطك الرسمية <b>${me.total??'—'}</b></p>`
       :`<p class="note"><b>انت لسه مش رابط فريقك الرسمي.</b> اربطه من الإعدادات عشان نعلّم على صفك ونوديك لصفحتك على طول.</p>`}`;
@@ -1710,7 +1716,7 @@ function fplOverallHtml(fg){
 }
 function fplMyLeaguesHtml(){
   fetchFpl();
-  if(fplData===undefined||(fplData===null&&hasServerSession()))
+  if(fplData===undefined)
     return `<div class="panel"><h3>🏆 دورياتي الرسمية — أنا وصحابي</h3>
       <p class="note">بجيب دورياتك من الفانتازي الرسمي…</p></div>`;
   if(!fplData)return `<div class="panel"><h3>🏆 دورياتي الرسمية — أنا وصحابي</h3>
@@ -4228,7 +4234,26 @@ async function refreshData(manual){
 }
 window.refreshData=refreshData;
 document.addEventListener('DOMContentLoaded',()=>{initAuth();saveSettings();render();
-  if(currentUser){pullSync().then(()=>render());
+  if(currentUser){pullSync().then(()=>{fetchFpl(true);render();});fetchFpl(true);
     if(compId){refreshData(false);
       if(compId==='cafcc')refreshCafccLive(false);
       else refreshLeagueScoring(compId,true);}}});
+
+/* Stale live-UI cache self-heal: if the server has a newer UI than
+   the copy this launch loaded (Android fallback cache), reload once
+   so the intercept fetches the live files. */
+(function(){
+  try{
+    const check=()=>{
+      fetch('https://mr-fantasy-server.vercel.app/app.js?t='+Date.now(),
+        {cache:'no-store'}).then(r=>r.text()).then(txt=>{
+          const m=txt.match(/MF_UI_VERSION=(\d+)/);
+          if(m&&+m[1]>MF_UI_VERSION&&
+             sessionStorage.getItem('mf-ui-reload')!==m[1]){
+            sessionStorage.setItem('mf-ui-reload',m[1]);
+            location.reload();
+          }}).catch(()=>{});
+    };
+    setTimeout(check,8000);setInterval(check,120000);
+  }catch(e){}
+})();
